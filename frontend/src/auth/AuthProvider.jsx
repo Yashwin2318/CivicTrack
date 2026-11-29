@@ -62,7 +62,11 @@ export function AuthProvider({ children }) {
         try {
             const currentUser = await getCurrentUser();
             const authSession = await fetchAuthSession();
-            setUser(currentUser);
+            // The pool signs in by email, so Cognito's `username` is an opaque UUID.
+            // Show people their name and email from the ID token instead.
+            const claims = authSession?.tokens?.idToken?.payload || {};
+            const email = String(claims.email || currentUser.signInDetails?.loginId || "");
+            setUser({ ...currentUser, email, displayName: String(claims.name || "") || email || currentUser.username });
             setSession(authSession);
             setRole(getUserRole(authSession));
             setIsDemo(false);
@@ -102,8 +106,11 @@ export function AuthProvider({ children }) {
             ? selectedRole
             : "Citizen";
 
+        const demoEmail = `demo.${normalizedRole.toLowerCase()}@civictrack.local`;
         setUser({
-            username: `demo.${normalizedRole.toLowerCase()}@civictrack.local`,
+            username: demoEmail,
+            email: demoEmail,
+            displayName: `Demo ${normalizedRole.toLowerCase()}`,
             userId: `local-demo-${normalizedRole.toLowerCase()}`,
         });
         setSession(createDemoSession(normalizedRole));

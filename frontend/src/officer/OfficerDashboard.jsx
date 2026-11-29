@@ -132,7 +132,7 @@ function OfficerProfile({ auth, active, finished, now }) {
   return (
     <Panel title="Officer profile">
       <dl className="ct-meta ct-meta-wide">
-        <div><dt>Account</dt><dd>{auth.user?.username || "—"}</dd></div>
+        <div><dt>Account</dt><dd>{auth.user?.email || auth.user?.username || "—"}</dd></div>
         <div><dt>Role</dt><dd>Field Officer{auth.isDemo ? " (local demo)" : ""}</dd></div>
         <div><dt>Department</dt><dd>{p?.departmentName || "Not assigned"}</dd></div>
         <div><dt>Zones</dt><dd>{p?.zoneNames?.length ? p.zoneNames.join(", ") : "—"}</dd></div>

@@ -105,6 +105,16 @@ describe("authentication flows", () => {
     expect(await screen.findByText(/password updated/i)).toBeInTheDocument();
   });
 
+  it("shows the signed-in person's name, not Cognito's opaque username", async () => {
+    signIn("Admin");
+    authState.current.user = { username: "3f1c9a2e-7b4d-4e8a-9c1f-0a2b3c4d5e6f", email: "asha@example.test", displayName: "Asha Rao", userId: "x" };
+    render(<App />);
+    const sidebar = await screen.findByRole("complementary", { name: "Primary" }, { timeout: 5000 });
+    expect(within(sidebar).getByText("Asha Rao")).toHaveAttribute("title", "asha@example.test");
+    expect(within(sidebar).getByText("AR")).toBeInTheDocument();
+    expect(sidebar).not.toHaveTextContent("3f1c9a2e");
+  });
+
   it("labels every login field for assistive technology", () => {
     authState.current = { refreshSession: vi.fn(), demoLogin: vi.fn(), demoAuthEnabled: false };
     render(<Login />);
@@ -202,7 +212,7 @@ describe("admin management", () => {
   it("renders every admin page without errors", async () => {
     const user = await openAdmin();
     for (const label of ["Department Desks", "Complaints", "City Map", "Analytics & Reports", "Officers", "Users & Roles", "Departments", "Zones & Wards", "Settings", "Audit Log", "Overview"]) {
-      await user.click(screen.getByRole("button", { name: new RegExp(`^${label.replace(/[&]/g, "\\&")}`, "i") }));
+      await user.click(within(screen.getByRole("navigation")).getByRole("button", { name: new RegExp(`^${label.replace(/[&]/g, "\\&")}`, "i") }));
       expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(label);
     }
     expect(screen.queryByText(/something went wrong/i)).not.toBeInTheDocument();

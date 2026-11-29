@@ -256,7 +256,7 @@ function ProfilePanel({ auth, stats, complaints, onLogout }) {
     <>
       <Panel title="My profile">
         <dl className="ct-meta ct-meta-wide">
-          <div><dt>Email</dt><dd>{auth.user?.username || "—"}</dd></div>
+          <div><dt>Email</dt><dd>{auth.user?.email || auth.user?.username || "—"}</dd></div>
           <div><dt>Account type</dt><dd>{demo ? "Local demo citizen" : "Citizen (Cognito verified)"}</dd></div>
           <div><dt>Complaints submitted</dt><dd>{stats.total}</dd></div>
           <div><dt>Member activity</dt><dd>{complaints.length ? `First report ${formatDate(complaints[complaints.length - 1].createdDate)}` : "No reports yet"}</dd></div>

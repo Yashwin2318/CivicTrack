@@ -8,7 +8,9 @@ export default function PortalShell({ portal, nav, active, onNavigate, user, rol
   alerts = [], feed = [], unread = 0, onOpenFeed, onSelectComplaint, children, title }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [alertsOpen, setAlertsOpen] = useState(false);
-  const initials = (user?.username || portal).replace(/[^a-zA-Z]/g, "").slice(0, 2).toUpperCase() || "CT";
+  const shownName = user?.displayName || user?.email || user?.username || "Signed in";
+  const initials = (shownName.includes("@") ? shownName.replace(/[^a-zA-Z]/g, "").slice(0, 2)
+    : shownName.split(/\s+/).map((w) => w.replace(/[^a-zA-Z]/g, "")[0] || "").join("").slice(0, 2)).toUpperCase() || "CT";
   const badge = alerts.length + unread;
 
   function go(id) {
@@ -46,7 +48,7 @@ export default function PortalShell({ portal, nav, active, onNavigate, user, rol
         <div className="ct-profile">
           <span className="ct-avatar">{initials}</span>
           <div className="ct-profile-info">
-            <strong title={user?.username}>{user?.username || "Signed in"}</strong>
+            <strong title={user?.email || shownName}>{shownName}</strong>
             <span>{roleLabel}</span>
           </div>
           <button type="button" className="ct-icon-btn" onClick={onLogout} title="Sign out" aria-label="Sign out"><LogOut size={17} /></button>
