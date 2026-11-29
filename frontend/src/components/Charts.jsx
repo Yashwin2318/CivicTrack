@@ -1,6 +1,6 @@
 // Lightweight accessible SVG/HTML charts (no chart library dependency).
 
-export function BarList({ rows, valueKey = "total", label = (r) => r.key, format = (v) => v, color = "#2563eb", secondary }) {
+export function BarList({ rows, valueKey = "total", label = (r) => r.key, format = (v) => v, color = "#141414", secondary }) {
   const max = Math.max(1, ...rows.map((r) => r[valueKey] || 0));
   if (!rows.length) return <p className="ct-muted">No data for the selected filters.</p>;
   return (
@@ -41,19 +41,19 @@ export function TrendChart({ data, height = 200 }) {
           return (
             <g key={d.key}>
               <title>{`${d.label}: ${d.created} created, ${d.resolved} resolved`}</title>
-              <rect x={x - barW - 1} y={plotH - hc} width={barW} height={hc} fill="#2563eb" rx="2" />
-              <rect x={x + 1} y={plotH - hr} width={barW} height={hr} fill="#16a34a" rx="2" />
+              <rect x={x - barW - 1} y={plotH - hc} width={barW} height={hc} fill="#8A867E" rx="2" />
+              <rect x={x + 1} y={plotH - hr} width={barW} height={hr} fill="#141414" rx="2" />
               {i % labelEvery === 0 && <text x={x} y={height - 8} textAnchor="middle" className="ct-axis">{d.label}</text>}
             </g>
           );
         })}
       </svg>
-      <div className="ct-legend"><span><i style={{ background: "#2563eb" }} />Created</span><span><i style={{ background: "#16a34a" }} />Resolved</span></div>
+      <div className="ct-legend"><span><i style={{ background: "#8A867E" }} />Created</span><span><i style={{ background: "#141414" }} />Resolved</span></div>
     </div>
   );
 }
 
-export function DonutStat({ value, label, color = "#16a34a" }) {
+export function DonutStat({ value, label, color = "#141414" }) {
   const pct = value === null || value === undefined ? null : Math.round(value * 100);
   const r = 34;
   const c = 2 * Math.PI * r;

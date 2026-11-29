@@ -100,13 +100,13 @@ export default function AnalyticsView({ auth, complaints, reference, onOpen }) {
         <Panel title="SLA compliance" subtitle={`${s.slaMet ?? 0} of ${s.slaEvaluated ?? 0} finished complaints met their SLA`}>
           <div className="ct-donuts">
             <DonutStat value={s.slaComplianceRate} label="SLA compliance" />
-            <DonutStat value={s.resolutionRate} label="Resolution rate" color="#2563eb" />
+            <DonutStat value={s.resolutionRate} label="Resolution rate" color="#141414" />
           </div>
         </Panel>
       </div>
       <div className="ct-grid-2">
         <Panel title="Category distribution"><BarList rows={data.byCategory} /></Panel>
-        <Panel title="Priority distribution"><BarList rows={[...data.byPriority].sort((a, b) => PRIORITIES.indexOf(b.key) - PRIORITIES.indexOf(a.key))} color="#d97706" /></Panel>
+        <Panel title="Priority distribution"><BarList rows={[...data.byPriority].sort((a, b) => PRIORITIES.indexOf(b.key) - PRIORITIES.indexOf(a.key))} color="#BF3219" /></Panel>
       </div>
       <Panel title="Department performance"><PerformanceTable rows={data.byDepartment} label="Department" /></Panel>
       <Panel title="Officer performance"><PerformanceTable rows={data.byOfficer} label="Officer" /></Panel>

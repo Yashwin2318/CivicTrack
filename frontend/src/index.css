@@ -1,9 +1,9 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap');
 
 :root {
-  font-family: 'DM Sans', sans-serif;
-  color: #17243a;
-  background: #f5f7fb;
+  font-family: 'IBM Plex Sans', system-ui, sans-serif;
+  color: #141414;
+  background: #EDEBE6;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
 }

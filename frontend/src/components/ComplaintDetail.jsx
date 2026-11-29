@@ -4,6 +4,7 @@ import { api } from "../lib/api";
 import { ACTION_LABELS, STATUS_LABELS, buildTimeline, normalizeComplaint } from "../lib/lifecycle";
 import { directionsUrl, nearby, searchUrl } from "../lib/geo";
 import { MiniMap } from "./ComplaintMap";
+import { Journey, SlaClock } from "./Journey";
 import { PriorityBadge, SlaBadge, StatusBadge, formatDateTime } from "./ui";
 
 function Photo({ url, label, hasKey }) {
@@ -45,7 +46,17 @@ export function Timeline({ complaint }) {
   );
 }
 
-const NOTIFICATION_TEXT = { created: "registration", assigned: "assignment", started: "work started", resolved: "resolution" };
+const JOURNEY_HEADLINE = {
+  PENDING: "Waiting for a free officer",
+  ASSIGNED: "An officer has it",
+  IN_PROGRESS: "Work is under way",
+  REOPENED: "Reopened, back in the queue",
+  RESOLVED: "Fixed. Please review the proof",
+  CLOSED: "Fixed and closed",
+  REJECTED: "Closed without action",
+};
+
+const NOTIFICATION_TEXT ={ created: "registration", assigned: "assignment", started: "work started", resolved: "resolution" };
 
 export default function ComplaintDetail({ complaint: initial, auth, onClose, renderActions, allComplaints = [], role, onOpenOther }) {
   const [complaint, setComplaint] = useState(initial);
@@ -74,7 +85,7 @@ export default function ComplaintDetail({ complaint: initial, auth, onClose, ren
       <aside className="ct-drawer" role="dialog" aria-modal="true" aria-labelledby="ct-detail-title">
         <header className="ct-drawer-head">
           <div>
-            <span className="ct-muted ct-small">{c.id}</span>
+            <span className="ct-id">{c.id}</span>
             <h2 id="ct-detail-title">{c.title}</h2>
             <div className="ct-badges"><StatusBadge status={c.status} /><PriorityBadge priority={c.priority} /><SlaBadge sla={c.sla} /></div>
           </div>
@@ -82,6 +93,15 @@ export default function ComplaintDetail({ complaint: initial, auth, onClose, ren
         </header>
 
         {renderActions && <div className="ct-drawer-actions">{renderActions(c, setComplaint)}</div>}
+
+        <section className="ct-drawer-section">
+          <h4>Journey</h4>
+          <h3 className="ct-journey-head">{JOURNEY_HEADLINE[c.status] || c.statusLabel}{c.status !== "REJECTED" && c.sla?.state === "breached" ? " · overdue, escalated" : ""}</h3>
+          <div className="ct-journey-grid">
+            <Journey complaint={c} />
+            <SlaClock complaint={c} />
+          </div>
+        </section>
 
         <section className="ct-drawer-section">
           <dl className="ct-meta">

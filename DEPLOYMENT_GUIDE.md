@@ -82,6 +82,14 @@ Still open: `AllowedOrigin` remains `*` so local development against the live AP
 
 To activate auto-assignment: Admin → Officers → edit each officer → set Department (and keep Available on). Settings → "Active jobs per officer" defaults to 1.
 
+## Deployment record — 2026-11-29 (UI refresh, website only)
+
+| Step | Result |
+|---|---|
+| Frontend | "Live city" UI (map sign-in page, restyled portals, complaint journey + live SLA clock) built from `.env.production`, synced to the hosting bucket with `--delete`, CloudFront invalidation `/*` completed |
+| Backend | not redeployed; no AWS resources or settings changed |
+| Checks | site serves the new bundle and sign-in page; demo login hidden; unknown paths 200; no console errors |
+
 ## 2a. Deployment readiness review (2026-11-10)
 
 Read-only checks run against the live account (no changes made):

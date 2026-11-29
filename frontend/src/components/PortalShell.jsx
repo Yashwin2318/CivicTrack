@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { Bell, Building2, LogOut, Menu, RefreshCw, X } from "lucide-react";
+import { Bell, LogOut, Menu, RefreshCw, X } from "lucide-react";
 import { ACTION_LABELS } from "../lib/lifecycle";
 import { formatDateTime } from "./ui";
 
-/** Shared layout for all three portals: navy sidebar, topbar, notification centre, mobile drawer. */
+/** Shared layout for all three portals: outlined sidebar, topbar, notification centre, mobile drawer. */
 export default function PortalShell({ portal, nav, active, onNavigate, user, roleLabel, onLogout, onRefresh, refreshing,
   alerts = [], feed = [], unread = 0, onOpenFeed, onSelectComplaint, children, title }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -28,7 +28,7 @@ export default function PortalShell({ portal, nav, active, onNavigate, user, rol
       <a href="#ct-main" className="ct-skip">Skip to content</a>
       <aside className={`ct-sidebar ${menuOpen ? "open" : ""}`} aria-label="Primary">
         <div className="ct-brand">
-          <span className="ct-brand-icon"><Building2 size={22} /></span>
+          <span className="ct-brand-icon" aria-hidden="true"><span className="ct-logo-dot" /></span>
           <div>
             <strong>CivicTrack</strong>
             <small>{portal}</small>

@@ -8,13 +8,13 @@ import { STATUS_LABELS } from "../lib/lifecycle";
 import { centerOf, gridClusters, withCoords } from "../lib/geo";
 
 export const STATUS_COLORS = {
-  PENDING: "#d97706",
-  ASSIGNED: "#7c3aed",
-  IN_PROGRESS: "#2563eb",
-  REOPENED: "#dc2626",
-  RESOLVED: "#16a34a",
-  CLOSED: "#64748b",
-  REJECTED: "#7f1d1d",
+  PENDING: "#141414",
+  ASSIGNED: "#5E5A53",
+  IN_PROGRESS: "#8A867E",
+  REOPENED: "#BF3219",
+  RESOLVED: "#A39D92",
+  CLOSED: "#BDB8AE",
+  REJECTED: "#7A2A1C",
 };
 
 // Category symbol (letter) and marker shape; colour always encodes status.
@@ -36,7 +36,7 @@ function categoryIcon(category, status, highlighted) {
   const size = highlighted ? 28 : 22;
   return L.divIcon({
     className: "ct-pin-wrap",
-    html: `<span class="ct-pin ct-pin-${style.shape}" style="background:${STATUS_COLORS[status] || "#475569"};width:${size}px;height:${size}px"><b>${style.glyph}</b></span>`,
+    html: `<span class="ct-pin ct-pin-${style.shape}" style="background:${STATUS_COLORS[status] || "#55524C"};width:${size}px;height:${size}px"><b>${style.glyph}</b></span>`,
     iconSize: [size, size],
     iconAnchor: [size / 2, size / 2],
   });
@@ -126,7 +126,7 @@ export function PlaceSearch({ onPick, complaints = [], onSelectComplaint }) {
 
 function boundaryStyle(count, max) {
   const t = max ? count / max : 0;
-  return { color: "#1e3a8a", weight: 1.5, fillColor: "#2563eb", fillOpacity: count ? 0.12 + 0.5 * t : 0.04 };
+  return { color: "#141414", weight: 1.5, fillColor: "#141414", fillOpacity: count ? 0.12 + 0.5 * t : 0.04 };
 }
 
 export default function ComplaintMap({ complaints, onSelect, height = 460, mode: initialMode = "markers", showModeSwitch = true, highlightId,
@@ -186,7 +186,7 @@ export default function ComplaintMap({ complaints, onSelect, height = 460, mode:
           ))}
           {mode === "clusters" && clusters.map((cl) => (
             <CircleMarker key={cl.key} center={[cl.latitude, cl.longitude]} radius={10 + Math.sqrt(cl.count) * 5}
-              pathOptions={{ color: "#1e3a8a", weight: 2, fillColor: cl.open ? "#2563eb" : "#16a34a", fillOpacity: 0.75 }}>
+              pathOptions={{ color: "#141414", weight: 2, fillColor: cl.open ? "#141414" : "#A39D92", fillOpacity: 0.75 }}>
               <Tooltip permanent direction="center" className="ct-cluster-label">{cl.count}</Tooltip>
               <Popup>
                 <strong>{cl.count} complaint(s)</strong> · {cl.open} open
@@ -200,13 +200,13 @@ export default function ComplaintMap({ complaints, onSelect, height = 460, mode:
           ))}
           {mode === "density" && clusters.map((cl) => (
             <Circle key={cl.key} center={[cl.latitude, cl.longitude]} radius={250 + 150 * Math.sqrt(cl.count)}
-              pathOptions={{ stroke: false, fillColor: "#dc2626", fillOpacity: 0.15 + 0.55 * (cl.count / maxCount) }}>
+              pathOptions={{ stroke: false, fillColor: "#BF3219", fillOpacity: 0.15 + 0.55 * (cl.count / maxCount) }}>
               <Tooltip>{cl.count} complaint(s) in this area</Tooltip>
             </Circle>
           ))}
           {hotspots.map((h) => (
             <CircleMarker key={`${h.latitude},${h.longitude}`} center={[h.latitude, h.longitude]} radius={14}
-              pathOptions={{ color: "#b91c1c", weight: 3, dashArray: "4 4", fillOpacity: 0 }}>
+              pathOptions={{ color: "#BF3219", weight: 3, dashArray: "4 4", fillOpacity: 0 }}>
               <Tooltip>Hotspot: {h.count} complaints · mostly {h.topCategory}</Tooltip>
             </CircleMarker>
           ))}
@@ -249,12 +249,12 @@ export function LocationPicker({ value, onChange, onLocate, locating, boundaries
           <ClickToPick onPick={onChange} />
           <FlyTo target={flyTarget} />
           {boundaries.filter((b) => b.boundary).map((b) => (
-            <GeoJSON key={b.id} data={{ type: "Feature", geometry: b.boundary, properties: {} }} style={() => ({ color: "#1e3a8a", weight: 1, fillOpacity: 0.03 })}>
+            <GeoJSON key={b.id} data={{ type: "Feature", geometry: b.boundary, properties: {} }} style={() => ({ color: "#141414", weight: 1, fillOpacity: 0.03 })}>
               <Tooltip sticky>{b.name}</Tooltip>
             </GeoJSON>
           ))}
           {value && !flyTarget && <FitToPoints points={[value]} />}
-          {value && <CircleMarker center={[value.latitude, value.longitude]} radius={9} pathOptions={{ color: "#fff", weight: 2, fillColor: "#2563eb", fillOpacity: 1 }} />}
+          {value && <CircleMarker center={[value.latitude, value.longitude]} radius={9} pathOptions={{ color: "#fff", weight: 2, fillColor: "#141414", fillOpacity: 1 }} />}
         </MapContainer>
       </div>
     </div>
@@ -266,7 +266,7 @@ export function MiniMap({ latitude, longitude, height = 180 }) {
     <div className="ct-map" style={{ height }}>
       <MapContainer center={[latitude, longitude]} zoom={16} style={{ height: "100%", width: "100%" }} scrollWheelZoom={false}>
         <TileLayer url={TILE_URL} attribution={ATTRIBUTION} />
-        <CircleMarker center={[latitude, longitude]} radius={9} pathOptions={{ color: "#fff", weight: 2, fillColor: "#dc2626", fillOpacity: 1 }} />
+        <CircleMarker center={[latitude, longitude]} radius={9} pathOptions={{ color: "#fff", weight: 2, fillColor: "#BF3219", fillOpacity: 1 }} />
       </MapContainer>
     </div>
   );

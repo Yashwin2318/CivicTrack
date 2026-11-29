@@ -1,21 +1,28 @@
-/* CivicTrack design system — built on the original tokens:
-   navy sidebar #12243d, primary #2563eb, canvas #f5f7fb, DM Sans. */
+/* CivicTrack design system — "live city" look: warm paper canvas, ink outlines,
+   one signal red. Headings Archivo, body IBM Plex Sans. Component overrides that
+   carry the look live in ./refresh.css (loaded after this file). */
 
 :root {
-  --ct-navy: #12243d;
-  --ct-navy-2: #1b3150;
-  --ct-navy-active: #2455a5;
-  --ct-primary: #2563eb;
-  --ct-primary-dark: #1d4ed8;
-  --ct-canvas: #f5f7fb;
+  --ct-navy: #141414;
+  --ct-navy-2: #2a2926;
+  --ct-navy-active: #BF3219;
+  --ct-primary: #141414;
+  --ct-primary-dark: #000000;
+  --ct-accent: #BF3219;
+  --ct-canvas: #EDEBE6;
+  --ct-paper: #F6F4F0;
   --ct-surface: #ffffff;
-  --ct-text: #17243a;
-  --ct-muted: #5b6b82;
-  --ct-border: #e3e8f0;
-  --ct-grid: #edf1f7;
-  --ct-danger: #b91c1c;
-  --ct-radius: 14px;
-  --ct-shadow: 0 1px 2px rgba(16, 29, 53, .05), 0 6px 18px rgba(16, 29, 53, .05);
+  --ct-text: #141414;
+  --ct-muted: #55524C;
+  --ct-faint: #6B675F;
+  --ct-border: #141414;
+  --ct-line: #D6D2C9;
+  --ct-grid: #E0DDD6;
+  --ct-danger: #BF3219;
+  --ct-radius: 22px;
+  --ct-shadow: none;
+  --ct-pop: 5px 5px 0 #141414;
+  --ct-head: 'Archivo', 'IBM Plex Sans', system-ui, sans-serif;
 }
 
 body { background: var(--ct-canvas); color: var(--ct-text); }

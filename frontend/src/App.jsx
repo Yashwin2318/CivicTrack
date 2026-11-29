@@ -1,6 +1,7 @@
 import { Suspense, lazy } from "react";
 import { LogOut } from "lucide-react";
 import "./styles/civictrack.css";
+import "./styles/refresh.css";
 import "./auth/login.css";
 import Login from "./auth/Login";
 import { useAuth } from "./auth/AuthProvider";
