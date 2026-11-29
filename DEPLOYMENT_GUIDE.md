@@ -62,7 +62,15 @@ Rollback point: the backup above plus `backend/_archive/app_deployed_2026-11-02.
 | Hosting attempt 2 | Rolled back: CloudFront returned "Your account must be verified before you can add new CloudFront resources". AWS Support case opened by the owner (account and billing). The empty retained `civictrack-frontend-…` bucket was deleted so a later attempt can recreate it. |
 | Backend-only deploy (`EnableFrontendHosting=false`) | `UPDATE_COMPLETE`; 4 in-place modifications, no adds, deletes or replacements. Officer names now fall back to email. `/health` 200, protected routes 401 without a token; deployed `app.py` confirmed to contain the fix. |
 
-**Next:** once AWS Support verifies the account, rerun the §2 deploy command with `EnableFrontendHosting=true`, then follow §5 to upload `frontend/dist` and invalidate the distribution.
+## Deployment record — 2026-11-29 (frontend hosting live)
+
+| Step | Result |
+|---|---|
+| Deploy with `EnableFrontendHosting=true` (after AWS account verification) | `UPDATE_COMPLETE`; added FrontendBucket, FrontendOriginAccessControl, FrontendDistribution, FrontendBucketPolicy; 4 in-place modifications, no deletes or replacements |
+| Publish | `frontend/dist` built from `.env.production` (no demo auth), synced to the bucket (assets cached 1 year, `index.html` no-cache), CloudFront invalidation `/*` |
+| Checks | `https://dhy7pyhdaqf3m.cloudfront.net` 200; unknown paths fall back to the app (200); HTTP redirects to HTTPS (301); direct S3 object access 403; real Cognito sign-in page renders; API `/health` 200 from the site's origin; no console errors |
+
+Still open: `AllowedOrigin` remains `*` so local development against the live API keeps working; restrict it to the CloudFront URL when that is no longer needed.
 
 ## 2a. Deployment readiness review (2026-11-10)
 
