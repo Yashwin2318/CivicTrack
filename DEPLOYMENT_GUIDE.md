@@ -72,6 +72,16 @@ Rollback point: the backup above plus `backend/_archive/app_deployed_2026-11-02.
 
 Still open: `AllowedOrigin` remains `*` so local development against the live API keeps working; restrict it to the CloudFront URL when that is no longer needed.
 
+## Deployment record — 2026-11-29 (department auto-dispatch)
+
+| Step | Result |
+|---|---|
+| Backend (`b0f3dcd`, `EnableFrontendHosting=true`) | `UPDATE_COMPLETE`; added `/admin/dispatch` GET/POST permissions and a new API deployment (the previous deployment snapshot replaced, as on every route change); function, API, stage and schedule modified in place; no data resources touched |
+| Frontend | rebuilt, synced to the hosting bucket, CloudFront invalidated; site serves the new build with the Department Desks page |
+| Checks | `/health` 200; `/admin/dispatch` 401 without a token; first sweep on the new code (08:01 UTC) completed with 0 errors and `autoAssigned: 0` (no officer has a department yet) |
+
+To activate auto-assignment: Admin → Officers → edit each officer → set Department (and keep Available on). Settings → "Active jobs per officer" defaults to 1.
+
 ## 2a. Deployment readiness review (2026-11-10)
 
 Read-only checks run against the live account (no changes made):
