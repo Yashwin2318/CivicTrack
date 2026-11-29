@@ -19,7 +19,7 @@ const apiMock = vi.hoisted(() => Object.fromEntries([
   "listComplaints", "getComplaint", "createComplaint", "listOfficers", "assign", "unassign", "updateDetails", "start", "resolve", "reopen", "close",
   "uploadOfficerPhoto", "accept", "decline", "progress", "reject", "escalate", "similar", "notifications", "me", "analytics", "reference",
   "initializeReference", "saveDepartment", "saveCategory", "saveZone", "saveWard", "importBoundaries", "saveSettings", "auditLog",
-  "saveOfficerProfile", "listUsers", "createUser", "updateUser", "dispatchOverview", "runDispatch",
+  "saveOfficerProfile", "listUsers", "createUser", "updateUser", "dispatchOverview", "runDispatch", "setShift", "setLeave",
 ].map((name) => [name, vi.fn()])));
 vi.mock("../lib/api", async (importOriginal) => ({ ...(await importOriginal()), api: apiMock, uploadEvidence: vi.fn() }));
 
@@ -189,6 +189,25 @@ describe("officer assignment responses", () => {
     await user.type(within(dialog).getByRole("textbox"), " — outside my zone");
     await user.click(within(dialog).getByRole("button", { name: /^decline$/i }));
     await waitFor(() => expect(apiMock.decline).toHaveBeenCalledWith(expect.anything(), "CT-AAAAAAAAA2", "too short — outside my zone"));
+  });
+
+  it("lets the officer start a shift and record leave", async () => {
+    apiMock.me.mockResolvedValue({ user: { role: "Officer", profile: { departmentName: "Public Works", available: true, onShift: false, duty: "off_shift", requireShift: true } } });
+    apiMock.setShift.mockResolvedValue({ profile: { onShift: true, available: true, requireShift: true }, duty: "on_duty", shiftEndsAt: "2026-11-29T21:00:00Z", released: 0, message: "Shift started." });
+    apiMock.setLeave.mockResolvedValue({ profile: { onShift: false, available: true, requireShift: true, leaveFrom: "2099-01-02", leaveTo: "2099-01-04" }, duty: "on_duty", released: 0, message: "Leave saved." });
+    const user = userEvent.setup();
+    render(<App />);
+    const card = await screen.findByRole("region", { name: "Shift and leave" }, { timeout: 5000 });
+    expect(within(card).getByText("Off shift")).toBeInTheDocument();
+    await user.click(within(card).getByRole("button", { name: /start shift/i }));
+    await waitFor(() => expect(apiMock.setShift).toHaveBeenCalledWith(expect.anything(), true));
+    expect(await within(card).findByText("On shift")).toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: /end shift/i })).toBeInTheDocument();
+    await user.click(within(card).getByRole("button", { name: /add leave/i }));
+    fireEvent.change(within(card).getByLabelText("From"), { target: { value: "2099-01-02" } });
+    fireEvent.change(within(card).getByLabelText("To"), { target: { value: "2099-01-04" } });
+    await user.click(within(card).getByRole("button", { name: /save leave/i }));
+    await waitFor(() => expect(apiMock.setLeave).toHaveBeenCalledWith(expect.anything(), "2099-01-02", "2099-01-04"));
   });
 
   it("shows department and zone from the officer profile", async () => {

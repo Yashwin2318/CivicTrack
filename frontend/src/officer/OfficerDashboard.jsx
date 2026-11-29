@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Camera, CheckCircle2, ClipboardList, Clock, History, LayoutDashboard, ListChecks, Map as MapIcon, Navigation, PlayCircle, Route, ThumbsDown, ThumbsUp, UserCircle, X } from "lucide-react";
 import PortalShell from "../components/PortalShell";
+import DutyCard from "./DutyCard";
 import ComplaintDetail from "../components/ComplaintDetail";
 import ComplaintMap from "../components/ComplaintMap";
 import { useConfirm, useToast } from "../components/feedback";
@@ -137,12 +138,12 @@ function OfficerProfile({ auth, active, finished, now }) {
         <div><dt>Department</dt><dd>{p?.departmentName || "Not assigned"}</dd></div>
         <div><dt>Zones</dt><dd>{p?.zoneNames?.length ? p.zoneNames.join(", ") : "—"}</dd></div>
         <div><dt>Wards</dt><dd>{p?.wardNames?.length ? p.wardNames.join(", ") : "—"}</dd></div>
-        <div><dt>Availability</dt><dd>{p ? (p.available ? "Available for assignments" : "Marked unavailable") : "—"}</dd></div>
+        <div><dt>Availability</dt><dd>{p ? (p.available ? "Available for assignments" : "Marked unavailable by an administrator") : "—"}</dd></div>
         <div><dt>Workload</dt><dd>{active.length} active{p ? ` of ${p.maxActive} maximum` : ""}</dd></div>
         <div><dt>Completed</dt><dd>{finished.length}</dd></div>
         <div><dt>Last refreshed</dt><dd>{formatDateTime(new Date(now))}</dd></div>
       </dl>
-      <p className="ct-muted ct-small">Department, zones, wards and availability are set by an administrator. You can only view and update complaints assigned to you.</p>
+      <p className="ct-muted ct-small">Department, zones, wards and availability are set by an administrator; your shift and leave are on the Dashboard. You can only view and update complaints assigned to you.</p>
     </Panel>
   );
 }
@@ -239,6 +240,7 @@ export default function OfficerDashboard({ onLogout }) {
   else if (page === "dashboard") {
     body = (
       <>
+        <DutyCard auth={auth} onChanged={reload} compact />
         {overdue.length > 0 && <div className="ct-banner ct-banner-danger" role="alert"><AlertTriangle size={18} /> {overdue.length} assigned complaint(s) have breached the SLA. Prioritise these now.</div>}
         <div className="ct-stats">
           <StatCard label="Active assignments" value={active.length} icon={ClipboardList} onClick={() => setPage("assigned")} />

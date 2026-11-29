@@ -435,11 +435,68 @@ DEMO_OFFICERS = [
 ]
 
 
-OFFICER_PROFILE_DEFAULTS = {"departmentId": "", "zoneIds": [], "wardIds": [], "available": True, "maxActive": 15}
+OFFICER_PROFILE_DEFAULTS = {"departmentId": "", "zoneIds": [], "wardIds": [], "available": True, "maxActive": 15,
+                            "onShift": False, "shiftStartedAt": "", "leaveFrom": "", "leaveTo": ""}
+# Fields owned by the officer's own duty controls (or the dispatcher); admin profile saves keep them.
+DUTY_FIELDS = ("onShift", "shiftStartedAt", "shiftEndedAt", "leaveFrom", "leaveTo", "dispatchSeq", "lastAutoAssignedAt")
+IST = timezone(timedelta(hours=5, minutes=30))  # India has no daylight saving, so a fixed offset is exact
+MAX_LEAVE_DAYS = 90
 
 
 def officer_profile(ref, sub):
     return {**OFFICER_PROFILE_DEFAULTS, **{k: v for k, v in ref["officers"].get(sub, {}).items() if k in OFFICER_PROFILE_DEFAULTS}}
+
+
+def local_today(now=None):
+    return (now or utcnow()).astimezone(IST).date().isoformat()
+
+
+def shift_ends_at(profile, settings):
+    started = lc.parse_iso_datetime(profile.get("shiftStartedAt")) if profile.get("onShift") else None
+    if not started:
+        return None
+    return started + timedelta(hours=int(settings.get("shiftHours", 12)))
+
+
+def officer_duty(profile, settings, now=None):
+    """Whether an officer can receive work right now.
+
+    Returns one of: ``on_duty``, ``unavailable`` (admin switched them off), ``on_leave`` (today is inside
+    their leave dates, India time) or ``off_shift`` (shifts are required and theirs is not running)."""
+    now = now or utcnow()
+    if profile.get("available", True) is False:
+        return "unavailable"
+    leave_from, leave_to = profile.get("leaveFrom") or "", profile.get("leaveTo") or ""
+    if leave_from and leave_to and leave_from <= local_today(now) <= leave_to:
+        return "on_leave"
+    if settings.get("requireShift", True):
+        ends = shift_ends_at(profile, settings)
+        if not ends or now >= ends:
+            return "off_shift"
+    return "on_duty"
+
+
+DUTY_TEXT = {"unavailable": "marked unavailable", "on_leave": "on leave today", "off_shift": "not on shift"}
+
+
+def parse_leave(body, now=None):
+    """Validate ``leaveFrom``/``leaveTo`` (YYYY-MM-DD, India dates). Both empty clears the leave."""
+    leave_from, leave_to = body.get("leaveFrom") or "", body.get("leaveTo") or ""
+    if not isinstance(leave_from, str) or not isinstance(leave_to, str):
+        raise RequestError(400, "leaveFrom and leaveTo must be dates (YYYY-MM-DD)")
+    if not leave_from and not leave_to:
+        return "", ""
+    try:
+        start, end = datetime.strptime(leave_from, "%Y-%m-%d").date(), datetime.strptime(leave_to, "%Y-%m-%d").date()
+    except ValueError:
+        raise RequestError(400, "leaveFrom and leaveTo must be dates (YYYY-MM-DD)")
+    if end < start:
+        raise RequestError(400, "Leave cannot end before it starts")
+    if end.isoformat() < local_today(now):
+        raise RequestError(400, "Leave must end today or later")
+    if (end - start).days + 1 > MAX_LEAVE_DAYS:
+        raise RequestError(400, f"Leave can be at most {MAX_LEAVE_DAYS} days at a time")
+    return start.isoformat(), end.isoformat()
 
 
 def list_officers(user):
@@ -490,12 +547,152 @@ def update_officer_profile(event, user, officer_sub):
         profile["maxActive"] = body["maxActive"]
     config = get_config_table()
     stored = config.get_item(Key={"pk": "OFFICER", "sk": officer_sub}, ConsistentRead=True).get("Item") or {}
-    keep = {k: stored[k] for k in ("dispatchSeq", "lastAutoAssignedAt") if k in stored}
-    reference.put_item(config, "OFFICER", officer_sub, {**profile, **keep, "updatedAt": utcnow().isoformat()})
+    keep = {k: stored[k] for k in DUTY_FIELDS if k in stored}
+    if "leaveFrom" in body or "leaveTo" in body:
+        keep["leaveFrom"], keep["leaveTo"] = parse_leave(body)
+    profile = {**profile, **{k: v for k, v in keep.items() if k in OFFICER_PROFILE_DEFAULTS}}
+    reference.put_item(config, "OFFICER", officer_sub, {**profile, **{k: v for k, v in keep.items() if k not in profile},
+                                                        "updatedAt": utcnow().isoformat()})
+    reference.invalidate()
     audit(user, "officer_profile_updated", officer_sub, profile)
-    if profile["departmentId"] and profile["available"]:
+    duty = officer_duty(profile, ref["settings"])
+    if duty in ("unavailable", "on_leave"):
+        release_officer_jobs(officer_sub, "Officer is " + DUTY_TEXT[duty], user, department_id=profile["departmentId"])
+    elif profile["departmentId"] and duty == "on_duty":
         dispatch_department(profile["departmentId"])  # a newly placed or returning officer can pick up queued work
-    return response(200, {"profile": profile})
+    return response(200, {"profile": {**profile, "duty": duty}})
+
+
+# --------------------------------------------------
+# OFFICER DUTY: shifts and leave
+# --------------------------------------------------
+
+def release_officer_jobs(officer_sub, reason, actor, department_id="", only_auto=False, table=None, open_items=None):
+    """Return an officer's not-yet-started (ASSIGNED) complaints to their department queue.
+
+    Work already in progress stays with the officer. Returns the number released. Never raises."""
+    released = 0
+    try:
+        table = table or get_table()
+        items = open_items if open_items is not None else _open_complaints(table)
+        departments = set()
+        for item in items:
+            if item.get("assignedOfficerSub") != officer_sub or lc.effective_status(item) != lc.ASSIGNED:
+                continue
+            complaint = load_complaint(item["complaintId"], table)
+            if (complaint.get("assignedOfficerSub") != officer_sub or lc.effective_status(complaint) != lc.ASSIGNED
+                    or (only_auto and not complaint.get("autoAssigned"))):
+                continue
+            try:
+                apply_transition(
+                    table, complaint,
+                    {"status": lc.PENDING, "assignedOfficerSub": "", "assignedOfficerName": "", "returnedToQueueAt": utcnow().isoformat()},
+                    history_entry("returned_to_queue", actor, lc.ASSIGNED, lc.PENDING, note=reason,
+                                  previousOfficerName=complaint.get("assignedOfficerName")),
+                    remove_fields=("acceptedAt",),
+                )
+            except RequestError:
+                continue  # changed meanwhile (e.g. the officer just started it)
+            released += 1
+            departments.add(complaint_department_id(load_reference(), complaint))
+        for dept in departments | ({department_id} if department_id and released else set()):
+            dispatch_department(dept, table)
+    except Exception as error:  # noqa: BLE001 - duty changes must still succeed
+        log("RELEASE JOBS ERROR", level="ERROR", errorType=type(error).__name__)
+    return released
+
+
+def _set_duty_fields(officer_sub, fields, remove=()):
+    expression = "SET " + ", ".join(f"#{k} = :{k}" for k in fields)
+    if remove:
+        expression += " REMOVE " + ", ".join(f"#{k}" for k in remove)
+    get_config_table().update_item(
+        Key={"pk": "OFFICER", "sk": officer_sub}, UpdateExpression=expression,
+        ExpressionAttributeNames={f"#{k}": k for k in (*fields, *remove)},
+        ExpressionAttributeValues={f":{k}": v for k, v in fields.items()},
+    )
+    reference.invalidate()
+
+
+def _my_duty_payload(officer_sub, released=0, message=""):
+    ref = load_reference()
+    profile = officer_profile(ref, officer_sub)
+    ends = shift_ends_at(profile, ref["settings"])
+    return response(200, {"profile": profile, "duty": officer_duty(profile, ref["settings"]),
+                          "shiftEndsAt": ends.isoformat() if ends else None, "released": released, "message": message})
+
+
+def set_my_shift(event, user):
+    """Officer starts or ends their own shift. Ending it hands not-started jobs back to the queue."""
+    if user["role"] != "Officer":
+        raise RequestError(403, "Only officers have shifts")
+    body = parse_body(event)
+    if not isinstance(body.get("onShift"), bool):
+        raise RequestError(400, "onShift must be true or false")
+    ref = load_reference()
+    profile = officer_profile(ref, user["sub"])
+    now = utcnow().isoformat()
+    if body["onShift"]:
+        if profile["available"] is False:
+            raise RequestError(409, "An administrator has marked you unavailable; ask them to switch you back on")
+        if officer_duty({**profile, "onShift": True, "shiftStartedAt": now}, ref["settings"]) == "on_leave":
+            raise RequestError(409, "You are on leave today. Cancel the leave first if you are working")
+        _set_duty_fields(user["sub"], {"onShift": True, "shiftStartedAt": now})
+        audit(user, "shift_started", user["sub"], {})
+        if profile["departmentId"]:
+            dispatch_department(profile["departmentId"])
+        return _my_duty_payload(user["sub"], message="Shift started. New complaints in your department can now come to you.")
+    _set_duty_fields(user["sub"], {"onShift": False, "shiftEndedAt": now})
+    audit(user, "shift_ended", user["sub"], {})
+    released = release_officer_jobs(user["sub"], "Officer ended their shift before starting this", user,
+                                    department_id=profile["departmentId"])
+    note = f" {released} not-started complaint(s) went back to the queue." if released else ""
+    return _my_duty_payload(user["sub"], released, "Shift ended. You will not get new complaints until you start again." + note)
+
+
+def set_my_leave(event, user):
+    """Officer records (or clears) their own leave dates. Leave covering today takes effect at once."""
+    if user["role"] != "Officer":
+        raise RequestError(403, "Only officers can record leave here")
+    leave_from, leave_to = parse_leave(parse_body(event))
+    profile = officer_profile(load_reference(), user["sub"])
+    if leave_from:
+        _set_duty_fields(user["sub"], {"leaveFrom": leave_from, "leaveTo": leave_to})
+    else:
+        _set_duty_fields(user["sub"], {"leaveFrom": "", "leaveTo": ""})
+    audit(user, "leave_updated", user["sub"], {"leaveFrom": leave_from, "leaveTo": leave_to})
+    released = 0
+    if leave_from and leave_from <= local_today() <= leave_to:
+        _set_duty_fields(user["sub"], {"onShift": False, "shiftEndedAt": utcnow().isoformat()})
+        released = release_officer_jobs(user["sub"], "Officer is on leave", user, department_id=profile["departmentId"])
+    message = f"Leave saved: {leave_from} to {leave_to}." if leave_from else "Leave cancelled."
+    return _my_duty_payload(user["sub"], released, message)
+
+
+def release_off_duty_jobs(table, now=None):
+    """Sweep step: officers on leave lose all not-started jobs; officers whose shift ran out lose the
+    not-started jobs the dispatcher gave them (an administrator's deliberate assignment stays)."""
+    ref = load_reference()
+    settings = ref["settings"]
+    now = now or utcnow()
+    open_items = None
+    released = 0
+    for sub, stored in ref["officers"].items():
+        profile = officer_profile(ref, sub)
+        duty = officer_duty(profile, settings, now)
+        if duty == "on_duty" or duty == "unavailable":
+            continue
+        if open_items is None:
+            open_items = _open_complaints(table)
+        if not any(i.get("assignedOfficerSub") == sub and lc.effective_status(i) == lc.ASSIGNED for i in open_items):
+            continue
+        reason = "Officer is on leave" if duty == "on_leave" else "Officer's shift ended before work started"
+        count = release_officer_jobs(sub, reason, SYSTEM_DISPATCHER, department_id=profile["departmentId"],
+                                     only_auto=duty == "off_shift", table=table, open_items=open_items)
+        if count:
+            released += count
+            open_items = None  # statuses changed; rescan before the next officer
+    return released
 
 
 # --------------------------------------------------
@@ -1367,9 +1564,11 @@ def assign_complaint(event, user, complaint_id):
     officer = resolve_officer(officer_sub)
     officer_name = officer["name"] or officer["email"] or "Officer"
 
-    profile = officer_profile(load_reference(), officer_sub)
-    if not profile["available"] and body.get("force") is not True:
-        raise RequestError(409, f"{officer_name} is marked unavailable. Choose another officer or confirm the override.")
+    ref = load_reference()
+    duty = officer_duty(officer_profile(ref, officer_sub), ref["settings"])
+    # Off-shift is allowed: an administrator may plan work for an officer's next shift. Leave is not.
+    if duty in ("unavailable", "on_leave") and body.get("force") is not True:
+        raise RequestError(409, f"{officer_name} is {DUTY_TEXT[duty]}. Choose another officer or confirm the override.")
 
     table = get_table()
     complaint = load_complaint(complaint_id, table)
@@ -1567,7 +1766,7 @@ def assign_to_officer(table, complaint, officer, actor, note=None, auto=False):
 
 
 def _department_profiles(config_table, dept_id):
-    """Fresh (uncached) officer profiles placed in a department and marked available."""
+    """Fresh (uncached) officer profiles placed in a department and on duty (available, not on leave, on shift)."""
     items, kwargs = [], {"KeyConditionExpression": Key("pk").eq("OFFICER"), "ConsistentRead": True}
     while True:
         result = config_table.query(**kwargs)
@@ -1575,7 +1774,9 @@ def _department_profiles(config_table, dept_id):
         if not result.get("LastEvaluatedKey"):
             break
         kwargs["ExclusiveStartKey"] = result["LastEvaluatedKey"]
-    return [i for i in items if i.get("departmentId") == dept_id and i.get("available", True) is not False]
+    settings, now = load_reference()["settings"], utcnow()
+    return [i for i in items if i.get("departmentId") == dept_id
+            and officer_duty({**OFFICER_PROFILE_DEFAULTS, **i}, settings, now) == "on_duty"]
 
 
 def dispatch_department(dept_id, table=None, open_items=None, directory=None):
@@ -1706,13 +1907,17 @@ def department_overview(event, user):
             continue
         busy = active.get(sub, 0)
         cap = min(limit, int(profile.get("maxActive", limit) or limit))
+        duty = officer_duty(profile, settings, now) if officer.get("enabled", True) else "unavailable"
+        ends = shift_ends_at(profile, settings)
         dept["officers"].append({"sub": sub, "name": officer.get("name") or officer.get("email"), "email": officer.get("email", ""),
-                                 "available": profile["available"] and officer.get("enabled", True), "activeJobs": busy,
-                                 "status": "unavailable" if not (profile["available"] and officer.get("enabled", True))
-                                 else ("busy" if busy >= cap else "free")})
+                                 "available": duty == "on_duty", "activeJobs": busy, "duty": duty,
+                                 "shiftEndsAt": ends.isoformat() if ends and duty == "on_duty" else None,
+                                 "leaveFrom": profile.get("leaveFrom", ""), "leaveTo": profile.get("leaveTo", ""),
+                                 "status": duty if duty != "on_duty" else ("busy" if busy >= cap else "free")})
     unplaced = [{"sub": s, "name": o.get("name") or o.get("email"), "email": o.get("email", "")}
                 for s, o in directory.items() if not officer_profile(ref, s)["departmentId"]]
     return response(200, {"autoAssign": enabled, "maxActivePerOfficer": limit,
+                          "requireShift": bool(settings.get("requireShift", True)), "shiftHours": int(settings.get("shiftHours", 12)),
                           "departments": sorted(depts.values(), key=lambda d: d["name"].lower()),
                           "officersWithoutDepartment": unplaced})
 
@@ -2049,7 +2254,13 @@ def process_sla_checks(now=None):
         if not last_key:
             break
 
-    # Catch-up dispatch: hands out anything still queued (e.g. an officer returned from leave).
+    # Hand back not-started work from officers who went on leave or whose shift ran out, then
+    # catch-up dispatch: hands out anything still queued (e.g. an officer returned from leave).
+    try:
+        summary["returnedToQueue"] = release_off_duty_jobs(table, now)
+    except Exception as error:  # noqa: BLE001 - never let this block the dispatch below
+        summary["errors"] += 1
+        log("RELEASE OFF-DUTY ERROR", level="ERROR", errorType=type(error).__name__)
     summary["autoAssigned"] = sum(dispatch_all_departments(table).values())
     log("SLA CHECK SUMMARY", **summary)
     return summary
@@ -2258,7 +2469,8 @@ def put_settings(event, user):
     require_admin(user)
     body = parse_body(event)
     settings = dict(load_reference()["settings"])
-    rules = {"slaHours": (1, 720), "warningHours": (1, 168), "maxComplaintsPerHour": (1, 100), "maxActivePerOfficer": (1, 20)}
+    rules = {"slaHours": (1, 720), "warningHours": (1, 168), "maxComplaintsPerHour": (1, 100), "maxActivePerOfficer": (1, 20),
+             "shiftHours": (1, 24)}
     for key, (low, high) in rules.items():
         if key in body:
             value = body[key]
@@ -2269,10 +2481,11 @@ def put_settings(event, user):
         if not isinstance(body["discloseOfficerName"], bool):
             raise RequestError(400, "discloseOfficerName must be true or false")
         settings["discloseOfficerName"] = body["discloseOfficerName"]
-    if "autoAssign" in body:
-        if not isinstance(body["autoAssign"], bool):
-            raise RequestError(400, "autoAssign must be true or false")
-        settings["autoAssign"] = body["autoAssign"]
+    for flag in ("autoAssign", "requireShift"):
+        if flag in body:
+            if not isinstance(body[flag], bool):
+                raise RequestError(400, f"{flag} must be true or false")
+            settings[flag] = body[flag]
     if settings["warningHours"] >= settings["slaHours"]:
         raise RequestError(400, "warningHours must be less than slaHours")
     reference.put_item(get_config_table(), "SETTINGS", "global", {**settings, "updatedAt": utcnow().isoformat()})
@@ -2370,7 +2583,11 @@ def get_me(event, user):
         ref = load_reference()
         profile = officer_profile(ref, user["sub"])
         dept = reference.department_by_id(ref, profile["departmentId"]) if profile["departmentId"] else None
+        ends = shift_ends_at(profile, ref["settings"])
         payload["profile"] = {**profile, "departmentName": dept["name"] if dept else "",
+                              "duty": officer_duty(profile, ref["settings"]), "shiftEndsAt": ends.isoformat() if ends else None,
+                              "requireShift": bool(ref["settings"].get("requireShift", True)),
+                              "shiftHours": int(ref["settings"].get("shiftHours", 12)),
                               "zoneNames": [z["name"] for z in ref["zones"] if z["id"] in profile["zoneIds"]],
                               "wardNames": [w["name"] for w in ref["wards"] if w["id"] in profile["wardIds"]]}
     return response(200, {"user": payload})
@@ -2385,6 +2602,8 @@ ROUTES = [
     # (pattern, {method: handler(event, user, *groups)}) — first matching pattern wins.
     (r"/evidence/upload-url", {"POST": lambda e, u: create_citizen_upload_url(e, u)}),
     (r"/me", {"GET": get_me}),
+    (r"/officer/shift", {"PUT": set_my_shift}),
+    (r"/officer/leave", {"PUT": set_my_leave}),
     (r"/reference", {"GET": get_reference}),
     (r"/notifications", {"GET": get_notifications}),
     (r"/analytics", {"GET": get_analytics}),

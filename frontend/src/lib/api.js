@@ -150,6 +150,8 @@ export const api = {
   similar: (auth, body) => apiRequest("/complaints/similar", { auth, method: "POST", body }),
   notifications: (auth) => apiRequest("/notifications", { auth }),
   me: (auth) => apiRequest("/me", { auth }),
+  setShift: (auth, onShift) => apiRequest("/officer/shift", { auth, method: "PUT", body: { onShift } }),
+  setLeave: (auth, leaveFrom, leaveTo) => apiRequest("/officer/leave", { auth, method: "PUT", body: { leaveFrom, leaveTo } }),
   analytics: (auth, params) => apiRequest(`/analytics${toQuery(params)}`, { auth }),
   // Reference data and administration
   reference: (auth, withBoundaries = false) => apiRequest(`/reference${withBoundaries ? "?boundaries=1" : ""}`, { auth }),

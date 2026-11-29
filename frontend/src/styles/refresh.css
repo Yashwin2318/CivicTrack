@@ -220,3 +220,21 @@ h1, h2, h3, .ct-stat-value, .ct-brand strong, .ct-donut-text { font-family: var(
   .ct-panel, .ct-stat, .ct-hero { box-shadow: none; animation: none; }
   .ct-hero::after { display: none; }
 }
+
+/* ---------- officer shift & leave card ---------- */
+.ct-duty { background: #fff; border: 2px solid var(--ct-border); border-radius: 20px; padding: 18px 20px; box-shadow: var(--ct-pop); display: grid; gap: 12px; }
+.ct-duty-main { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.ct-duty-main > div:nth-child(2) { flex: 1 1 260px; display: grid; gap: 2px; }
+.ct-duty-main strong { font: 700 20px var(--ct-head); }
+.ct-duty-main span { font-size: 13.5px; color: var(--ct-muted); }
+.ct-duty-light { position: relative; width: 16px; height: 16px; border-radius: 50%; flex: none; background: #BDB8AE; box-shadow: 0 0 0 3px #fff, 0 0 0 5px var(--ct-border); }
+.ct-duty-on .ct-duty-light { background: var(--ct-text); }
+.ct-duty-on .ct-duty-light::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--ct-text); animation: ct-ping 2.2s ease-out infinite; }
+.ct-duty-leave .ct-duty-light { background: var(--ct-accent); }
+.ct-duty-leave { border-color: var(--ct-accent); box-shadow: 5px 5px 0 var(--ct-accent); }
+.ct-duty-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.ct-duty-leave-line { margin: 0; font-size: 13.5px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.ct-duty-form { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; padding-top: 12px; border-top: 2px solid var(--ct-grid); }
+.ct-duty-form .ct-field { flex: 0 1 180px; }
+.ct-duty-form p { flex-basis: 100%; margin: 0; }
+.ct-duty-error { border-style: dashed; color: var(--ct-accent); box-shadow: none; }

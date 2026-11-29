@@ -189,4 +189,17 @@ export const ACTION_LABELS = {
   progress_update: "Progress update",
   rejected: "Closed without action",
   escalated: "Escalated by administrator",
+  returned_to_queue: "Returned to the queue (officer off duty)",
 };
+
+/** Mirrors the backend's officer_duty: on_duty | unavailable | on_leave | off_shift. Leave dates are India dates. */
+export function officerDuty(profile = {}, settings = {}, now = Date.now()) {
+  if (profile.available === false) return "unavailable";
+  const today = new Date(now + 5.5 * 3600000).toISOString().slice(0, 10);
+  if (profile.leaveFrom && profile.leaveTo && profile.leaveFrom <= today && today <= profile.leaveTo) return "on_leave";
+  if (settings.requireShift !== false) {
+    const started = profile.onShift ? parseDate(profile.shiftStartedAt) : null;
+    if (!started || now >= started.getTime() + (Number(settings.shiftHours) || 12) * HOUR) return "off_shift";
+  }
+  return "on_duty";
+}

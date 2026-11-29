@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Building2, RefreshCw, UserCheck, UserX, Users } from "lucide-react";
 import { ComplaintTable } from "../components/complaints";
 import { useToast } from "../components/feedback";
-import { EmptyState, ErrorState, LoadingState, Panel, StatCard } from "../components/ui";
+import { EmptyState, ErrorState, LoadingState, Panel, StatCard, formatDateTime } from "../components/ui";
 import { api } from "../lib/api";
 import { OPEN_STATUSES } from "../lib/lifecycle";
 
@@ -10,7 +10,15 @@ const OFFICER_STATUS = {
   free: { label: "Free", className: "ct-status-resolved" },
   busy: { label: "Busy", className: "ct-status-in_progress" },
   unavailable: { label: "Unavailable", className: "ct-status-rejected" },
+  off_shift: { label: "Off shift", className: "ct-status-closed" },
+  on_leave: { label: "On leave", className: "ct-status-reopened" },
 };
+
+function officerNote(o) {
+  if (o.status === "on_leave") return `until ${o.leaveTo}`;
+  if (o.shiftEndsAt && (o.status === "free" || o.status === "busy")) return `shift ends ${formatDateTime(o.shiftEndsAt)}`;
+  return "";
+}
 
 function deptOf(complaint, departments) {
   return complaint.departmentId || departments.find((d) => d.name === complaint.department)?.id || "";
@@ -62,7 +70,7 @@ export default function DepartmentDesk({ auth, complaints, reference, onOpen, on
 
   const departments = data.departments.filter((d) => d.active !== false);
   const modeNote = data.autoAssign
-    ? `Auto-assign is on: each complaint goes to the next free officer in its department (${data.maxActivePerOfficer} active job${data.maxActivePerOfficer === 1 ? "" : "s"} per officer).`
+    ? `Auto-assign is on: each complaint goes to the next free officer in its department (${data.maxActivePerOfficer} active job${data.maxActivePerOfficer === 1 ? "" : "s"} per officer)${data.requireShift === false ? "." : `, counting only officers on shift (shifts end after ${data.shiftHours} h) and not on leave.`}`
     : "Auto-assign is off (Settings). Complaints wait in their department queue for manual assignment.";
 
   if (!deptId) {
@@ -78,6 +86,7 @@ export default function DepartmentDesk({ auth, complaints, reference, onOpen, on
         <div className="ct-dept-grid">
           {departments.map((d) => {
             const free = d.officers.filter((o) => o.status === "free").length;
+            const onDuty = d.officers.filter((o) => o.status === "free" || o.status === "busy").length;
             return (
               <button type="button" key={d.id} className="ct-dept-card" onClick={() => setDeptId(d.id)} aria-label={`Open ${d.name} desk`}>
                 <span className="ct-dept-card-head"><Building2 size={18} /> <strong>{d.name}</strong></span>
@@ -86,7 +95,7 @@ export default function DepartmentDesk({ auth, complaints, reference, onOpen, on
                   <span><b>{d.assigned + d.inProgress}</b> active</span>
                   <span className={d.overdue ? "ct-text-danger" : ""}><b>{d.overdue}</b> overdue</span>
                 </span>
-                <span className="ct-small ct-muted">{d.officers.length ? `${d.officers.length} officer${d.officers.length === 1 ? "" : "s"} · ${free} free` : "No officers yet"}</span>
+                <span className="ct-small ct-muted">{d.officers.length ? `${d.officers.length} officer${d.officers.length === 1 ? "" : "s"} · ${onDuty} on duty · ${free} free` : "No officers yet"}</span>
               </button>
             );
           })}
@@ -114,9 +123,9 @@ export default function DepartmentDesk({ auth, complaints, reference, onOpen, on
         <StatCard label="Waiting in queue" value={queued.length} tone="orange" />
         <StatCard label="Assigned / in progress" value={active.length} tone="purple" />
         <StatCard label="Overdue" value={mine.filter((c) => c.sla.state === "breached").length} tone="red" />
-        <StatCard label="Officers free" value={`${dept.officers.filter((o) => o.status === "free").length}/${dept.officers.length}`} icon={Users} tone="green" />
+        <StatCard label="Officers free" value={`${dept.officers.filter((o) => o.status === "free").length}/${dept.officers.length}`} note={`${dept.officers.filter((o) => o.status === "on_leave").length} on leave · ${dept.officers.filter((o) => o.status === "off_shift").length} off shift`} icon={Users} tone="green" />
       </div>
-      <Panel title="Officers" subtitle="Status is computed from their active jobs and availability"
+      <Panel title="Officers" subtitle="Only free officers (on shift, not on leave, under the job limit) receive new complaints"
         actions={<button type="button" className="ct-link" onClick={goToOfficers}>Manage officers</button>}>
         {dept.officers.length ? (
           <div className="ct-table-wrap">
@@ -126,7 +135,7 @@ export default function DepartmentDesk({ auth, complaints, reference, onOpen, on
                 {dept.officers.map((o) => (
                   <tr key={o.sub}>
                     <td className="ct-cell-main"><strong>{o.name}</strong><span className="ct-muted ct-small">{o.email}</span></td>
-                    <td><span className={`ct-badge ${OFFICER_STATUS[o.status].className}`}>{o.status === "free" ? <UserCheck size={13} /> : <UserX size={13} />} {OFFICER_STATUS[o.status].label}</span></td>
+                    <td><span className={`ct-badge ${(OFFICER_STATUS[o.status] || OFFICER_STATUS.unavailable).className}`}>{o.status === "free" ? <UserCheck size={13} /> : <UserX size={13} />} {(OFFICER_STATUS[o.status] || OFFICER_STATUS.unavailable).label}</span>{officerNote(o) && <span className="ct-muted ct-small ct-ml">{officerNote(o)}</span>}</td>
                     <td>{o.activeJobs}</td>
                   </tr>
                 ))}

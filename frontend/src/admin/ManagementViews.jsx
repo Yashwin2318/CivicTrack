@@ -5,6 +5,7 @@ import { useConfirm, useToast } from "../components/feedback";
 import { EmptyState, ErrorState, LoadingState, Panel, formatDateTime } from "../components/ui";
 import { api, slugify } from "../lib/api";
 import { formatHours, formatPercent, groupStats } from "../lib/analytics";
+import { officerDuty } from "../lib/lifecycle";
 
 function Modal({ title, subtitle, onClose, onSubmit, busy, submitLabel = "Save", children, size = "" }) {
   const ref = useAutoFocus();
@@ -298,13 +299,35 @@ export function AreasView({ auth, reference, reloadReference, complaints }) {
 
 // ---------------- Officers & users ----------------
 
+const DUTY_BADGE = {
+  on_duty: ["ct-status-resolved", "On shift"],
+  off_shift: ["ct-status-closed", "Off shift"],
+  on_leave: ["ct-status-reopened", "On leave"],
+  unavailable: ["ct-status-pending", "Unavailable"],
+};
+
+function DutyBadge({ enabled, profile, settings }) {
+  if (enabled === false) return <span className="ct-badge ct-status-closed">Disabled</span>;
+  const duty = officerDuty(profile, settings);
+  const [cls, label] = DUTY_BADGE[duty];
+  const upcoming = profile.leaveFrom && duty !== "on_leave" && profile.leaveTo >= new Date().toISOString().slice(0, 10);
+  return (
+    <span className="ct-badges">
+      <span className={`ct-badge ${cls}`}>{label}{duty === "on_leave" ? ` until ${profile.leaveTo}` : ""}</span>
+      {upcoming && <span className="ct-muted ct-small">Leave {profile.leaveFrom} – {profile.leaveTo}</span>}
+    </span>
+  );
+}
+
 export function OfficersView({ auth, reference, officers, source, officerError, reloadOfficers, showComplaints }) {
+  const toast = useToast();
   const [profile, setProfile] = useState(null);
   const [busy, run] = useSaver(reloadOfficers);
 
   async function save() {
-    const { sub, departmentId, zoneIds, wardIds, available, maxActive } = profile;
-    if (await run(() => api.saveOfficerProfile(auth, sub, { departmentId, zoneIds, wardIds, available, maxActive: Number(maxActive) }), "Officer profile saved.")) setProfile(null);
+    const { sub, departmentId, zoneIds, wardIds, available, maxActive, leaveFrom, leaveTo } = profile;
+    if ((leaveFrom && !leaveTo) || (!leaveFrom && leaveTo)) { toast("Give both leave dates, or clear both.", "error"); return; }
+    if (await run(() => api.saveOfficerProfile(auth, sub, { departmentId, zoneIds, wardIds, available, maxActive: Number(maxActive), leaveFrom, leaveTo }), "Officer profile saved.")) setProfile(null);
   }
 
   const toggle = (field, id) => setProfile((p) => ({ ...p, [field]: p[field].includes(id) ? p[field].filter((x) => x !== id) : [...p[field], id] }));
@@ -315,7 +338,7 @@ export function OfficersView({ auth, reference, officers, source, officerError, 
       {officers.length ? (
         <div className="ct-table-wrap">
           <table className="ct-table">
-            <thead><tr><th>Officer</th><th>Department</th><th>Areas</th><th>Availability</th><th>Active</th><th>Overdue</th><th>Completed</th><th>Avg. resolution</th><th>SLA met</th><th><span className="ct-sr">Edit</span></th></tr></thead>
+            <thead><tr><th>Officer</th><th>Department</th><th>Areas</th><th>Duty</th><th>Active</th><th>Overdue</th><th>Completed</th><th>Avg. resolution</th><th>SLA met</th><th><span className="ct-sr">Edit</span></th></tr></thead>
             <tbody>
               {officers.map((o) => {
                 const p = o.profile || {};
@@ -325,11 +348,11 @@ export function OfficersView({ auth, reference, officers, source, officerError, 
                     <td className="ct-cell-main"><strong>{o.displayName}</strong><span className="ct-muted ct-small">{o.email}</span></td>
                     <td>{reference.departments.find((d) => d.id === p.departmentId)?.name || "—"}</td>
                     <td className="ct-small">{areas.length ? areas.join(", ") : "—"}</td>
-                    <td>{o.enabled === false ? <span className="ct-badge ct-status-closed">Disabled</span> : p.available === false ? <span className="ct-badge ct-status-pending">Unavailable</span> : <span className="ct-badge ct-status-resolved">Available</span>}</td>
+                    <td><DutyBadge enabled={o.enabled} profile={p} settings={reference.settings} /></td>
                     <td><button type="button" className="ct-link" onClick={() => showComplaints({ search: o.displayName })}>{o.active}</button>{p.maxActive ? <span className="ct-muted"> / {p.maxActive}</span> : null}</td>
                     <td className={o.overdue ? "ct-text-danger" : ""}>{o.overdue}</td>
                     <td>{o.completed}</td><td>{formatHours(o.avgResolutionHours)}</td><td>{formatPercent(o.slaRate)}</td>
-                    <td>{source !== "fallback" && <button type="button" className="ct-icon-btn" aria-label={`Edit profile of ${o.displayName}`} onClick={() => setProfile({ sub: o.sub, name: o.displayName, departmentId: p.departmentId || "", zoneIds: p.zoneIds || [], wardIds: p.wardIds || [], available: p.available !== false, maxActive: p.maxActive || 15 })}><PencilLine size={16} /></button>}</td>
+                    <td>{source !== "fallback" && <button type="button" className="ct-icon-btn" aria-label={`Edit profile of ${o.displayName}`} onClick={() => setProfile({ sub: o.sub, name: o.displayName, departmentId: p.departmentId || "", zoneIds: p.zoneIds || [], wardIds: p.wardIds || [], available: p.available !== false, maxActive: p.maxActive || 15, leaveFrom: p.leaveFrom || "", leaveTo: p.leaveTo || "" })}><PencilLine size={16} /></button>}</td>
                   </tr>
                 );
               })}
@@ -344,7 +367,11 @@ export function OfficersView({ auth, reference, officers, source, officerError, 
               <option value="">— none —</option>{reference.departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             </select></label>
             <label className="ct-field">Maximum active complaints<input type="number" min={1} max={200} value={profile.maxActive} onChange={(e) => setProfile({ ...profile, maxActive: e.target.value })} /></label>
-            <label className="ct-check ct-span-2"><input type="checkbox" checked={profile.available} onChange={(e) => setProfile({ ...profile, available: e.target.checked })} /> Available for new assignments</label>
+            <label className="ct-check ct-span-2"><input type="checkbox" checked={profile.available} onChange={(e) => setProfile({ ...profile, available: e.target.checked })} /> Available for new assignments (switching off hands their not-started complaints back to the queue)</label>
+            <label className="ct-field">Leave from<input type="date" value={profile.leaveFrom} onChange={(e) => setProfile({ ...profile, leaveFrom: e.target.value, leaveTo: profile.leaveTo && profile.leaveTo < e.target.value ? e.target.value : profile.leaveTo })} /></label>
+            <label className="ct-field">Leave to<input type="date" min={profile.leaveFrom || undefined} value={profile.leaveTo} onChange={(e) => setProfile({ ...profile, leaveTo: e.target.value })} /></label>
+            <p className="ct-span-2 ct-muted ct-small">Officers usually record their own leave and start/end their own shifts. Clear both dates to cancel leave.{" "}
+              {profile.leaveFrom && <button type="button" className="ct-link" onClick={() => setProfile({ ...profile, leaveFrom: "", leaveTo: "" })}>Clear leave</button>}</p>
             <fieldset className="ct-span-2 ct-checklist"><legend>Zones</legend>
               {reference.zones.length ? reference.zones.map((z) => <label key={z.id} className="ct-check"><input type="checkbox" checked={profile.zoneIds.includes(z.id)} onChange={() => toggle("zoneIds", z.id)} /> {z.name}</label>) : <span className="ct-muted ct-small">No zones defined yet.</span>}
             </fieldset>
@@ -462,6 +489,8 @@ export function SettingsView({ auth, reference, reloadReference }) {
         <label className="ct-check ct-span-2"><input type="checkbox" checked={form.discloseOfficerName} onChange={set("discloseOfficerName")} /> Show the assigned officer's name to citizens</label>
         <label className="ct-check ct-span-2"><input type="checkbox" checked={form.autoAssign !== false} onChange={set("autoAssign")} /> Auto-assign complaints to the next free officer in their department</label>
         <label className="ct-field">Active jobs per officer before they stop receiving new ones<input type="number" min={1} max={20} value={form.maxActivePerOfficer ?? 1} onChange={set("maxActivePerOfficer")} disabled={form.autoAssign === false} /></label>
+        <label className="ct-check ct-span-2"><input type="checkbox" checked={form.requireShift !== false} onChange={set("requireShift")} /> Only officers who have started their shift receive complaints</label>
+        <label className="ct-field">Shift length before it ends automatically (hours)<input type="number" min={1} max={24} value={form.shiftHours ?? 12} onChange={set("shiftHours")} disabled={form.requireShift === false} /></label>
         <div className="ct-span-2"><button type="submit" className="ct-btn ct-btn-primary" disabled={busy}>Save settings</button></div>
       </form>
       <p className="ct-muted ct-small ct-mt">Existing complaints keep the SLA hours they were created with. Second-level escalation happens 24 h after a missed deadline.</p>

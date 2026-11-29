@@ -8,7 +8,7 @@ export const BUILTIN_REFERENCE = {
   categories: Object.entries(CATEGORY_DEPARTMENTS).map(([name, dept]) => ({ name, departmentId: slugify(dept), active: true, builtin: true })),
   zones: [],
   wards: [],
-  settings: { slaHours: 48, warningHours: 4, discloseOfficerName: true, maxComplaintsPerHour: 10, autoAssign: true, maxActivePerOfficer: 1 },
+  settings: { slaHours: 48, warningHours: 4, discloseOfficerName: true, maxComplaintsPerHour: 10, autoAssign: true, maxActivePerOfficer: 1, requireShift: true, shiftHours: 12 },
   source: "builtin-offline",
 };
 

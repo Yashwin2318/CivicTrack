@@ -90,6 +90,17 @@ To activate auto-assignment: Admin → Officers → edit each officer → set De
 | Backend | not redeployed; no AWS resources or settings changed |
 | Checks | site serves the new bundle and sign-in page; demo login hidden; unknown paths 200; no console errors |
 
+## Deployment record — 2026-11-29 (officer shifts and leave)
+
+| Step | Result |
+|---|---|
+| Change set reviewed before execution | adds Lambda permissions for `PUT /officer/shift` and `PUT /officer/leave` and a new API deployment (previous snapshot replaced, as on every route change); function, API, stage and schedule modified in place; no tables, buckets, user pool or hosting resources touched |
+| Backend | `UPDATE_COMPLETE`; Lambda `LastUpdateStatus` Successful |
+| Frontend | rebuilt, synced, CloudFront invalidated; site serves the new bundle |
+| Checks | `/health` 200; `/officer/shift`, `/officer/leave`, `/admin/dispatch`, `/complaints` 401 without a token |
+
+Behaviour change: with the default setting `requireShift: true`, no officer is auto-assigned until they press **Start shift** on the officer Dashboard. Shifts end automatically after `shiftHours` (default 12). Officers on leave (their own dates, or set by an admin on the Officers page) receive nothing and their not-started complaints return to the department queue. Untick the shift rule in Admin → Settings to fall back to the previous behaviour.
+
 ## 2a. Deployment readiness review (2026-11-10)
 
 Read-only checks run against the live account (no changes made):

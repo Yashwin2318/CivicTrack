@@ -255,6 +255,18 @@ Resources:
             RestApiId: !Ref CivicTrackApi
             Path: /me
             Method: GET
+        SetOfficerShift:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CivicTrackApi
+            Path: /officer/shift
+            Method: PUT
+        SetOfficerLeave:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CivicTrackApi
+            Path: /officer/leave
+            Method: PUT
         GetReference:
           Type: Api
           Properties:

@@ -6,10 +6,13 @@ ROADS = "public-works"        # Roads -> Public Works
 SANITATION = "solid-waste-management"
 
 
-def place(officer_sub, dept=ROADS, available=True):
+def place(officer_sub, dept=ROADS, available=True, on_shift=True):
     status, data = call("PUT", f"/admin/officers/{officer_sub}/profile", "Admin", "admin-1",
                         {"departmentId": dept, "available": available})
     assert status == 200, data
+    if on_shift and available:
+        status, data = call("PUT", "/officer/shift", "Officer", officer_sub, {"onShift": True})
+        assert status == 200, data
 
 
 def status_of(cid, role="Admin", sub="admin-1"):
@@ -120,7 +123,8 @@ def test_profile_update_keeps_dispatch_bookkeeping(aws, make_complaint):
 
 def test_sweep_catches_up_queued_complaints(aws, make_complaint):
     complaint = make_complaint()  # no officer placed yet
-    aws["config"].put_item(Item={"pk": "OFFICER", "sk": "officer-2", "departmentId": ROADS, "available": True})
+    aws["config"].put_item(Item={"pk": "OFFICER", "sk": "officer-2", "departmentId": ROADS, "available": True,
+                                 "onShift": True, "shiftStartedAt": app.utcnow().isoformat()})
     app.reference.invalidate()
     summary = app.process_sla_checks()
     assert summary["autoAssigned"] == 1
@@ -135,8 +139,11 @@ def test_department_overview_for_admin_only(aws, make_complaint):
     assert status == 200 and data["autoAssign"] is True and data["maxActivePerOfficer"] == 1
     roads = next(d for d in data["departments"] if d["id"] == ROADS)
     assert roads["queued"] == 1 and roads["assigned"] == 1
-    assert roads["officers"] == [{"sub": "officer-1", "name": "Officer One", "email": "officer1@civictrack.test",
-                                  "available": True, "activeJobs": 1, "status": "busy"}]
+    [officer] = roads["officers"]
+    assert {k: officer[k] for k in ("sub", "name", "email", "available", "activeJobs", "status", "duty")} == {
+        "sub": "officer-1", "name": "Officer One", "email": "officer1@civictrack.test",
+        "available": True, "activeJobs": 1, "status": "busy", "duty": "on_duty"}
+    assert officer["shiftEndsAt"] and data["requireShift"] is True and data["shiftHours"] == 12
     assert {o["sub"] for o in data["officersWithoutDepartment"]} >= {"officer-2"}
     assert call("GET", "/admin/dispatch", "Officer", "officer-1")[0] == 403
     assert call("POST", "/admin/dispatch", "Citizen", "citizen-1", {})[0] == 403
