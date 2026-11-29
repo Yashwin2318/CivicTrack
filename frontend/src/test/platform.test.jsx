@@ -19,7 +19,7 @@ const apiMock = vi.hoisted(() => Object.fromEntries([
   "listComplaints", "getComplaint", "createComplaint", "listOfficers", "assign", "unassign", "updateDetails", "start", "resolve", "reopen", "close",
   "uploadOfficerPhoto", "accept", "decline", "progress", "reject", "escalate", "similar", "notifications", "me", "analytics", "reference",
   "initializeReference", "saveDepartment", "saveCategory", "saveZone", "saveWard", "importBoundaries", "saveSettings", "auditLog",
-  "saveOfficerProfile", "listUsers", "createUser", "updateUser",
+  "saveOfficerProfile", "listUsers", "createUser", "updateUser", "dispatchOverview", "runDispatch",
 ].map((name) => [name, vi.fn()])));
 vi.mock("../lib/api", async (importOriginal) => ({ ...(await importOriginal()), api: apiMock, uploadEvidence: vi.fn() }));
 
@@ -52,6 +52,12 @@ beforeEach(() => {
   apiMock.notifications.mockResolvedValue({ notifications: [] });
   apiMock.me.mockResolvedValue({ user: { role: "Officer", profile: { departmentName: "Public Works", zoneNames: ["East"], wardNames: [], available: true, maxActive: 10 } } });
   apiMock.analytics.mockRejectedValue(new Error("not deployed"));
+  apiMock.dispatchOverview.mockResolvedValue({ autoAssign: true, maxActivePerOfficer: 1, officersWithoutDepartment: [{ sub: "o-9", name: "New Officer", email: "" }],
+    departments: [
+      { id: "electrical", name: "Electrical", active: true, queued: 0, assigned: 0, inProgress: 0, overdue: 0, officers: [] },
+      { id: "public-works", name: "Public Works", active: true, queued: 1, assigned: 1, inProgress: 0, overdue: 0,
+        officers: [{ sub: "officer-1", name: "Officer One", email: "o1@x.test", available: true, activeJobs: 0, status: "free" }] },
+    ] });
   apiMock.similar.mockResolvedValue({ duplicates: [], suggestedCategory: { category: null } });
   apiMock.listOfficers.mockResolvedValue({ source: "cognito", officers: [
     { sub: "officer-1", name: "Officer One", email: "o1@example.test", enabled: true, profile: { departmentId: "public-works", zoneIds: ["east"], wardIds: [], available: true, maxActive: 10 } },
@@ -195,16 +201,34 @@ describe("officer assignment responses", () => {
 describe("admin management", () => {
   it("renders every admin page without errors", async () => {
     const user = await openAdmin();
-    for (const label of ["Complaints", "City Map", "Analytics & Reports", "Officers", "Users & Roles", "Departments", "Zones & Wards", "Settings", "Audit Log", "Overview"]) {
+    for (const label of ["Department Desks", "Complaints", "City Map", "Analytics & Reports", "Officers", "Users & Roles", "Departments", "Zones & Wards", "Settings", "Audit Log", "Overview"]) {
       await user.click(screen.getByRole("button", { name: new RegExp(`^${label.replace(/[&]/g, "\\&")}`, "i") }));
       expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(label);
     }
     expect(screen.queryByText(/something went wrong/i)).not.toBeInTheDocument();
   });
 
+  it("shows department desks with officer status and hands out queued work on demand", async () => {
+    apiMock.runDispatch.mockResolvedValue({ assigned: 1, byDepartment: { "public-works": 1 } });
+    const user = await openAdmin();
+    await user.click(within(screen.getByRole("navigation")).getByRole("button", { name: /^Department Desks/i }));
+    expect(await screen.findByText(/auto-assign is on/i)).toBeInTheDocument();
+    expect(screen.getByText(/New Officer/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /open public works desk/i }));
+    expect(screen.getByRole("heading", { level: 2, name: "Public Works" })).toBeInTheDocument();
+    const officers = screen.getAllByRole("table")[0];
+    expect(within(officers).getByText("Officer One")).toBeInTheDocument();
+    expect(within(officers).getByText(/free/i)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /hand out queued work now/i }));
+    expect(apiMock.runDispatch).toHaveBeenCalledWith(expect.anything(), "public-works");
+    expect(await screen.findByText(/1 complaint\(s\) handed to free officers/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /all departments/i }));
+    expect(screen.getByRole("button", { name: /open electrical desk/i })).toBeInTheDocument();
+  });
+
   it("ranks the available same-department officer first when assigning", async () => {
     const user = await openAdmin("Complaints");
-    await user.click(screen.getAllByRole("button", { name: /^assign$/i })[0]);
+    await user.click(screen.getAllByRole("button", { name: /^assign manually$/i })[0]);
     const options = within(screen.getByRole("dialog", { name: /assign complaint/i })).getAllByRole("radio");
     expect(options[0].closest("label")).toHaveTextContent(/Officer One.*Suggested.*same department/);
     expect(options[1].closest("label")).toHaveTextContent(/marked unavailable/);

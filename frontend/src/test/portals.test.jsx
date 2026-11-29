@@ -206,7 +206,7 @@ describe("admin dashboard", () => {
     const user = userEvent.setup();
     apiMock.assign.mockResolvedValue({ message: "Complaint assigned successfully", complaint: { ...SAMPLE[0], status: "ASSIGNED", assignedOfficerSub: "officer-2", assignedOfficerName: "Officer Two" } });
     render(<App />);
-    await user.click((await screen.findAllByRole("button", { name: /^assign$/i }))[0]);
+    await user.click((await screen.findAllByRole("button", { name: /^assign manually$/i }))[0]);
     const dialog = screen.getByRole("dialog", { name: /assign complaint/i });
     await user.click(within(dialog).getByLabelText(/officer two/i));
     await user.click(within(dialog).getByRole("button", { name: /confirm assignment/i }));

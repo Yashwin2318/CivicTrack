@@ -460,6 +460,8 @@ export function SettingsView({ auth, reference, reloadReference }) {
         <label className="ct-field">Warning before deadline (hours)<input type="number" min={1} max={168} value={form.warningHours} onChange={set("warningHours")} /></label>
         <label className="ct-field">Max complaints per citizen per hour<input type="number" min={1} max={100} value={form.maxComplaintsPerHour} onChange={set("maxComplaintsPerHour")} /></label>
         <label className="ct-check ct-span-2"><input type="checkbox" checked={form.discloseOfficerName} onChange={set("discloseOfficerName")} /> Show the assigned officer's name to citizens</label>
+        <label className="ct-check ct-span-2"><input type="checkbox" checked={form.autoAssign !== false} onChange={set("autoAssign")} /> Auto-assign complaints to the next free officer in their department</label>
+        <label className="ct-field">Active jobs per officer before they stop receiving new ones<input type="number" min={1} max={20} value={form.maxActivePerOfficer ?? 1} onChange={set("maxActivePerOfficer")} disabled={form.autoAssign === false} /></label>
         <div className="ct-span-2"><button type="submit" className="ct-btn ct-btn-primary" disabled={busy}>Save settings</button></div>
       </form>
       <p className="ct-muted ct-small ct-mt">Existing complaints keep the SLA hours they were created with. Second-level escalation happens 24 h after a missed deadline.</p>

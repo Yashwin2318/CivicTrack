@@ -174,6 +174,7 @@ export function buildTimeline(complaint) {
 export const ACTION_LABELS = {
   created: "Complaint submitted",
   assigned: "Assigned to officer",
+  auto_assigned: "Auto-assigned to the next free officer",
   reassigned: "Reassigned",
   unassigned: "Officer unassigned",
   work_started: "Work started",

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  AlertTriangle, BarChart3, Building2, CheckCircle2, ClipboardList, Clock3, FileClock, LayoutDashboard, Map as MapIcon, MapPinned,
+  AlertTriangle, BarChart3, Building2, CheckCircle2, ClipboardList, Clock3, FileClock, LayoutDashboard, LayoutGrid, Map as MapIcon, MapPinned,
   PencilLine, Settings, ShieldAlert, TrendingUp, UserCog, UserMinus, UserPlus, Users, X, XCircle,
 } from "lucide-react";
 import PortalShell from "../components/PortalShell";
@@ -17,10 +17,12 @@ import { nearby } from "../lib/geo";
 import { rankOfficers } from "../lib/assignment";
 import { OPEN_STATUSES, PRIORITIES, canTransition, slaState } from "../lib/lifecycle";
 import AnalyticsView from "./AnalyticsView";
+import DepartmentDesk from "./DepartmentDesk";
 import { AreasView, AuditView, DepartmentsView, OfficersView, SettingsView, UsersView } from "./ManagementViews";
 
 const NAV = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
+  { id: "desks", label: "Department Desks", icon: LayoutGrid },
   { id: "complaints", label: "Complaints", icon: ClipboardList },
   { id: "map", label: "City Map", icon: MapIcon },
   { id: "analytics", label: "Analytics & Reports", icon: BarChart3 },
@@ -241,7 +243,7 @@ export default function AdminDashboard({ onLogout = () => {} }) {
   const alerts = [
     ...complaints.filter((c) => c.sla.state === "breached").map((c) => ({ id: `o-${c.id}`, title: `SLA breached: ${c.id}`, detail: `${c.title} · ${c.assignedOfficerName || "unassigned"}`, tone: "danger", onClick: () => setSelected(c) })),
     ...complaints.filter((c) => c.sla.state === "warning").map((c) => ({ id: `w-${c.id}`, title: `Due soon: ${c.id}`, detail: c.title, tone: "warning", onClick: () => setSelected(c) })),
-    ...complaints.filter((c) => c.status === "PENDING" || c.status === "REOPENED").map((c) => ({ id: `p-${c.id}`, title: `Needs assignment: ${c.id}`, detail: c.title, onClick: () => setSelected(c) })),
+    ...complaints.filter((c) => (c.status === "PENDING" || c.status === "REOPENED") && !c.assignedOfficerSub).map((c) => ({ id: `p-${c.id}`, title: `Waiting in ${c.department} queue: ${c.id}`, detail: c.title, onClick: () => setSelected(c) })),
   ];
 
   async function doAssign(officerSub, reason, force) {
@@ -303,7 +305,7 @@ export default function AdminDashboard({ onLogout = () => {} }) {
     <>
       {(canTransition("assign", c.status) || canTransition("reassign", c.status)) && (
         <button type="button" className="ct-btn ct-btn-primary" onClick={() => setAssignTarget({ complaint: c, update })}>
-          <UserPlus size={15} /> {c.status === "ASSIGNED" ? "Reassign" : "Assign officer"}
+          <UserPlus size={15} /> {c.status === "ASSIGNED" ? "Reassign" : "Assign manually"}
         </button>
       )}
       {canTransition("unassign", c.status) && <button type="button" className="ct-btn ct-btn-ghost" onClick={() => doUnassign(c, update)}><UserMinus size={15} /> Unassign</button>}
@@ -315,28 +317,29 @@ export default function AdminDashboard({ onLogout = () => {} }) {
   );
 
   const rowAction = (c) => (canTransition("assign", c.status) || canTransition("reassign", c.status)
-    ? <button type="button" className="ct-btn ct-btn-sm" onClick={() => setAssignTarget({ complaint: c })}>{c.status === "ASSIGNED" ? "Reassign" : "Assign"}</button>
+    ? <button type="button" className="ct-btn ct-btn-sm" onClick={() => setAssignTarget({ complaint: c })}>{c.status === "ASSIGNED" ? "Reassign" : "Assign manually"}</button>
     : null);
 
   let body;
   if (loading && !loaded.length) body = <LoadingState label="Loading complaints..." />;
   else if (error) body = <ErrorState message={error} onRetry={reload} />;
   else if (page === "overview") {
-    const needsAssignment = complaints.filter((c) => c.status === "PENDING" || c.status === "REOPENED");
+    const needsAssignment = complaints.filter((c) => (c.status === "PENDING" || c.status === "REOPENED") && !c.assignedOfficerSub);
     const atRisk = complaints.filter((c) => c.sla.state === "breached" || c.sla.state === "warning").sort((a, b) => a.sla.remainingMs - b.sla.remainingMs);
     body = (
       <>
         <div className="ct-stats">
           <StatCard label="Total complaints" value={s.total} icon={ClipboardList} onClick={() => showComplaints({})} />
-          <StatCard label="Pending assignment" value={s.pending + s.reopened} note={s.reopened ? `${s.reopened} reopened` : undefined} icon={Clock3} tone="orange" onClick={() => showComplaints({ status: "PENDING" })} />
+          <StatCard label="Waiting in queues" value={s.pending + s.reopened} note={s.reopened ? `${s.reopened} reopened` : undefined} icon={Clock3} tone="orange" onClick={() => showComplaints({ status: "PENDING" })} />
           <StatCard label="Assigned / in progress" value={s.assigned + s.inProgress} icon={TrendingUp} tone="purple" onClick={() => showComplaints({ status: "IN_PROGRESS" })} />
           <StatCard label="Resolved / closed" value={s.resolved + s.closed} icon={CheckCircle2} tone="green" onClick={() => showComplaints({ status: "RESOLVED" })} />
           <StatCard label="Overdue" value={s.overdue} icon={AlertTriangle} tone="red" onClick={() => showComplaints({ sla: "breached" })} />
           <StatCard label="SLA warnings" value={s.warning} note={`Due within ${reference.settings.warningHours} h`} icon={Clock3} tone="orange" onClick={() => showComplaints({ sla: "warning" })} />
         </div>
         <div className="ct-grid-2">
-          <Panel title="Needs assignment" subtitle="Pending and reopened complaints">
-            {needsAssignment.length ? <ComplaintTable complaints={needsAssignment.slice(0, 6)} onOpen={setSelected} columns={["id", "title", "priority", "sla"]} renderRowAction={rowAction} /> : <EmptyState title="All complaints are assigned" />}
+          <Panel title="Waiting in department queues" subtitle="Auto-assigned as soon as an officer in that department is free"
+            actions={<button type="button" className="ct-link" onClick={() => setPage("desks")}>Department desks</button>}>
+            {needsAssignment.length ? <ComplaintTable complaints={needsAssignment.slice(0, 6)} onOpen={setSelected} columns={["id", "title", "priority", "sla"]} renderRowAction={rowAction} /> : <EmptyState title="No complaints waiting" />}
           </Panel>
           <Panel title="SLA at risk" subtitle="Overdue or inside the warning window">
             {atRisk.length ? <ComplaintTable complaints={atRisk.slice(0, 6)} onOpen={setSelected} columns={["id", "title", "officer", "sla"]} /> : <EmptyState title="No SLA risks right now" />}
@@ -352,6 +355,9 @@ export default function AdminDashboard({ onLogout = () => {} }) {
         </div>
       </>
     );
+  } else if (page === "desks") {
+    body = <DepartmentDesk auth={auth} complaints={complaints} reference={reference} onOpen={setSelected}
+      onChanged={() => { reload(); reloadOfficers(); }} goToOfficers={() => setPage("officers")} />;
   } else if (page === "complaints") {
     body = (
       <Panel title="Complaint management" subtitle="Review, classify, assign, escalate and track every complaint">

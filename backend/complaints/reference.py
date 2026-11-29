@@ -27,7 +27,8 @@ import lifecycle as lc
 CACHE_SECONDS = 60
 _cache = {"at": 0.0, "value": None}
 
-DEFAULT_SETTINGS = {"slaHours": lc.DEFAULT_SLA_HOURS, "warningHours": 4, "discloseOfficerName": True, "maxComplaintsPerHour": 10}
+DEFAULT_SETTINGS = {"slaHours": lc.DEFAULT_SLA_HOURS, "warningHours": 4, "discloseOfficerName": True, "maxComplaintsPerHour": 10,
+                    "autoAssign": True, "maxActivePerOfficer": 1}
 ID_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]{0,47}")
 
 

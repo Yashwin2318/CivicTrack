@@ -488,8 +488,13 @@ def update_officer_profile(event, user, officer_sub):
         if not isinstance(body["maxActive"], int) or isinstance(body["maxActive"], bool) or not 1 <= body["maxActive"] <= 200:
             raise RequestError(400, "maxActive must be an integer from 1 to 200")
         profile["maxActive"] = body["maxActive"]
-    reference.put_item(get_config_table(), "OFFICER", officer_sub, {**profile, "updatedAt": utcnow().isoformat()})
+    config = get_config_table()
+    stored = config.get_item(Key={"pk": "OFFICER", "sk": officer_sub}, ConsistentRead=True).get("Item") or {}
+    keep = {k: stored[k] for k in ("dispatchSeq", "lastAutoAssignedAt") if k in stored}
+    reference.put_item(config, "OFFICER", officer_sub, {**profile, **keep, "updatedAt": utcnow().isoformat()})
     audit(user, "officer_profile_updated", officer_sub, profile)
+    if profile["departmentId"] and profile["available"]:
+        dispatch_department(profile["departmentId"])  # a newly placed or returning officer can pick up queued work
     return response(200, {"profile": profile})
 
 
@@ -1173,6 +1178,8 @@ def create_complaint(event, user):
 
     log("COMPLAINT CREATED", complaintId=complaint_id, priority=complaint["priority"])
     notify_complaint_created(complaint)  # email failures never roll back the complaint
+    if dispatch_department(complaint["departmentId"], table):
+        complaint = load_complaint(complaint_id, table)
     return response(201, {"message": "Complaint registered successfully", "complaint": serialize_complaint(complaint, user, settings=settings)})
 
 
@@ -1371,28 +1378,15 @@ def assign_complaint(event, user, complaint_id):
         raise RequestError(409, "Work has started; the complaint can no longer be reassigned")
     if current == lc.ASSIGNED and complaint.get("assignedOfficerSub") == officer_sub:
         raise RequestError(409, "Complaint is already assigned to this officer")
-    action = "reassign" if current == lc.ASSIGNED else "assign"
-    require_transition(action, complaint)
 
     reason = optional_text(body, "reason", MAX_NOTE)
-    previous_sub = complaint.get("assignedOfficerSub") or ""
-    previous_name = complaint.get("assignedOfficerName") or ""
-    now = utcnow().isoformat()
-    updated = apply_transition(
-        table,
-        complaint,
-        {"status": lc.ASSIGNED, "assignedOfficerSub": officer_sub, "assignedOfficerName": officer_name,
-         "assignedAt": now, "assignedBySub": user["sub"]},
-        history_entry("reassigned" if action == "reassign" else "assigned", user, current, lc.ASSIGNED,
-                      note=reason, officerName=officer_name,
-                      previousOfficerName=previous_name if previous_sub and previous_sub != officer_sub else None),
-        remove_fields=("acceptedAt",),
-    )
+    updated, action, previous_sub = assign_to_officer(table, complaint, {**officer, "name": officer_name}, user, note=reason)
     log("ASSIGN", complaintId=complaint_id, action=action)
     audit(user, f"complaint_{action}ed", complaint_id, {"officerSub": officer_sub, "override": body.get("force") is True})
     notify_complaint_assigned(updated)
     if previous_sub and previous_sub != officer_sub:
         notify_officer_removed(updated, previous_sub, "reassigned to another officer")
+        dispatch_department(complaint_department_id(load_reference(), updated), table)  # previous officer is now free
     return response(200, {"message": "Complaint reassigned successfully" if action == "reassign" else "Complaint assigned successfully",
                           "complaint": serialize_complaint(updated, user)})
 
@@ -1406,17 +1400,21 @@ def unassign_complaint(event, user, complaint_id):
     complaint = load_complaint(complaint_id, table)
     current = require_transition("unassign", complaint)
     previous_sub = complaint.get("assignedOfficerSub")
+    skip = sorted(set(complaint.get("declinedBy") or []) | ({previous_sub} if previous_sub else set()))
     updated = apply_transition(
         table,
         complaint,
-        {"status": lc.PENDING, "assignedOfficerSub": "", "assignedOfficerName": "", "unassignedAt": utcnow().isoformat()},
+        {"status": lc.PENDING, "assignedOfficerSub": "", "assignedOfficerName": "", "unassignedAt": utcnow().isoformat(),
+         "declinedBy": skip},
         history_entry("unassigned", user, current, lc.PENDING, note=reason, previousOfficerName=complaint.get("assignedOfficerName")),
         remove_fields=("acceptedAt",),
     )
     audit(user, "complaint_unassigned", complaint_id, {"previousOfficerSub": previous_sub, "reason": reason})
     if previous_sub:
         notify_officer_removed(updated, previous_sub, "unassigned")
-    return response(200, {"message": "Officer unassigned", "complaint": serialize_complaint(updated, user)})
+    # Back to the department queue; it goes to the next free officer other than the one removed.
+    dispatch_department(complaint_department_id(load_reference(), updated), table)
+    return response(200, {"message": "Officer unassigned", "complaint": serialize_complaint(load_complaint(complaint_id, table), user)})
 
 
 def reject_complaint(event, user, complaint_id):
@@ -1446,6 +1444,7 @@ def reject_complaint(event, user, complaint_id):
     notify_complaint_rejected(updated, reason)
     if previous_sub:
         notify_officer_removed(updated, previous_sub, "closed by the administrator")
+        dispatch_department(complaint_department_id(load_reference(), updated), table)
     return response(200, {"message": "Complaint rejected", "complaint": serialize_complaint(updated, user)})
 
 
@@ -1470,6 +1469,267 @@ def escalate_complaint(event, user, complaint_id):
     audit(user, "complaint_escalated", complaint_id, {"level": level, "reason": reason})
     notify_escalated(updated, level)
     return response(200, {"message": f"Escalated to level {level}", "complaint": serialize_complaint(updated, user)})
+
+
+# --------------------------------------------------
+# AUTO-DISPATCH: each department's queue feeds its free officers
+# --------------------------------------------------
+#
+# A complaint is routed to a department when it is created. When that
+# department has an available officer with fewer active jobs than the limit
+# (setting ``maxActivePerOfficer``, default 1), the complaint is assigned to
+# the officer who has waited longest for work. Otherwise it waits in the
+# department queue (PENDING, no officer) and is handed out as soon as an
+# officer becomes free: after a resolve, decline, unassign, reject, profile
+# change, and on every scheduled sweep as a catch-up.
+#
+# Concurrency: an officer is claimed with a conditional write on their profile
+# (``dispatchSeq`` must still hold the value read), so two simultaneous
+# dispatches can never both hand work to the same free officer. The complaint
+# itself is then assigned with the normal lifecycle guard.
+
+SYSTEM_DISPATCHER = {"role": "System", "sub": "auto-dispatch", "email": "", "name": "Auto-dispatch"}
+PRIORITY_RANK = {p: i for i, p in enumerate(lc.PRIORITIES)}
+
+
+def complaint_department_id(ref, complaint):
+    if complaint.get("departmentId"):
+        return complaint["departmentId"]
+    dept = reference.department_by_name(ref, complaint.get("department") or "")
+    return dept["id"] if dept else reference.route_category(ref, complaint.get("category"))["id"]
+
+
+def dispatch_settings(ref=None):
+    settings = (ref or load_reference())["settings"]
+    return bool(settings.get("autoAssign", True)), max(1, int(settings.get("maxActivePerOfficer", 1)))
+
+
+def _queue_sort_key(complaint):
+    start = lc.sla_clock_start(complaint)
+    deadline = (start + timedelta(hours=lc.sla_hours_of(complaint))).isoformat() if start else "9999"
+    priority = lc.normalize_priority(complaint.get("priority")) or "MEDIUM"
+    return (-PRIORITY_RANK.get(priority, 1), deadline, complaint.get("createdAt", ""))
+
+
+def _open_complaints(table):
+    return scan_all(
+        table,
+        FilterExpression=Attr("status").is_in(sorted(lc.OPEN_STATUSES)),
+        **projection(["complaintId", "status", "assignedOfficerSub", "departmentId", "department", "category", "priority",
+                      "createdAt", "slaStartedAt", "slaHours", "declinedBy", "escalated"]),
+    )
+
+
+def _officer_directory():
+    if LOCAL_DEMO_AUTH_ENABLED:
+        return DEMO_OFFICERS
+    if not USER_POOL_ID:
+        return []
+    return list_group_users("Officer")
+
+
+def _claim_officer(config_table, officer_sub, seen_seq, stamp):
+    """Atomically reserve an officer for one assignment. False if another dispatch got there first."""
+    try:
+        config_table.update_item(
+            Key={"pk": "OFFICER", "sk": officer_sub},
+            UpdateExpression="SET dispatchSeq = :next, lastAutoAssignedAt = :now",
+            ConditionExpression="attribute_exists(pk) AND (attribute_not_exists(dispatchSeq) OR dispatchSeq = :seen)",
+            ExpressionAttributeValues={":next": int(seen_seq) + 1, ":seen": int(seen_seq), ":now": stamp},
+        )
+        return True
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            return False
+        raise
+
+
+def assign_to_officer(table, complaint, officer, actor, note=None, auto=False):
+    """Shared assignment write used by manual (admin) and automatic dispatch."""
+    officer_sub = officer["sub"]
+    officer_name = officer.get("name") or officer.get("email") or "Officer"
+    current = lc.effective_status(complaint)
+    action = "reassign" if current == lc.ASSIGNED else "assign"
+    require_transition(action, complaint)
+    previous_sub = complaint.get("assignedOfficerSub") or ""
+    previous_name = complaint.get("assignedOfficerName") or ""
+    now = utcnow().isoformat()
+    fields = {"status": lc.ASSIGNED, "assignedOfficerSub": officer_sub, "assignedOfficerName": officer_name,
+              "assignedAt": now, "assignedBySub": actor["sub"], "autoAssigned": auto}
+    updated = apply_transition(
+        table, complaint, fields,
+        history_entry("auto_assigned" if auto else ("reassigned" if action == "reassign" else "assigned"), actor, current,
+                      lc.ASSIGNED, note=note, officerName=officer_name,
+                      previousOfficerName=previous_name if previous_sub and previous_sub != officer_sub else None),
+        remove_fields=("acceptedAt",),
+    )
+    return updated, action, previous_sub
+
+
+def _department_profiles(config_table, dept_id):
+    """Fresh (uncached) officer profiles placed in a department and marked available."""
+    items, kwargs = [], {"KeyConditionExpression": Key("pk").eq("OFFICER"), "ConsistentRead": True}
+    while True:
+        result = config_table.query(**kwargs)
+        items.extend(result.get("Items", []))
+        if not result.get("LastEvaluatedKey"):
+            break
+        kwargs["ExclusiveStartKey"] = result["LastEvaluatedKey"]
+    return [i for i in items if i.get("departmentId") == dept_id and i.get("available", True) is not False]
+
+
+def dispatch_department(dept_id, table=None, open_items=None, directory=None):
+    """Hand queued complaints of one department to its free officers. Returns the number assigned.
+
+    Cheap checks first (profiles, queue) so Cognito is only contacted when there is work to hand out.
+    Never raises: dispatch is best-effort and must not fail the request that triggered it."""
+    try:
+        ref = load_reference()
+        enabled, limit = dispatch_settings(ref)
+        if not enabled or not dept_id:
+            return 0
+        table = table or get_table()
+        config_table = get_config_table()
+        profiles = _department_profiles(config_table, dept_id)
+        if not profiles:
+            return 0
+        if open_items is None:
+            open_items = _open_complaints(table)
+        active = {}
+        queue = []
+        for item in open_items:
+            officer_sub = item.get("assignedOfficerSub") or ""
+            if officer_sub:
+                active[officer_sub] = active.get(officer_sub, 0) + 1
+            elif complaint_department_id(ref, item) == dept_id and lc.effective_status(item) in (lc.PENDING, lc.REOPENED):
+                queue.append(item)
+        if not queue:
+            return 0
+        queue.sort(key=_queue_sort_key)
+
+        if directory is None:
+            directory = {o["sub"]: o for o in _officer_directory() if o.get("sub")}
+        candidates = []
+        for stored in profiles:
+            officer = directory.get(stored["sk"])
+            if not officer or not officer.get("enabled", True):
+                continue
+            cap = min(limit, int(stored.get("maxActive", limit) or limit))
+            candidates.append({"officer": officer, "seq": int(stored.get("dispatchSeq", 0) or 0), "cap": cap,
+                               "idleSince": stored.get("lastAutoAssignedAt", "")})
+        if not candidates:
+            return 0
+
+        assigned = 0
+        stamp = utcnow().isoformat()
+        for queued in queue:
+            declined = set(queued.get("declinedBy") or [])
+            free = [c for c in candidates if not c.get("lost") and active.get(c["officer"]["sub"], 0) < c["cap"]
+                    and c["officer"]["sub"] not in declined]
+            free.sort(key=lambda c: (active.get(c["officer"]["sub"], 0), c["idleSince"]))
+            for cand in free:
+                sub = cand["officer"]["sub"]
+                if not _claim_officer(config_table, sub, cand["seq"], stamp):
+                    cand["lost"] = True  # another dispatch claimed this officer first; leave them out this round
+                    continue
+                cand["seq"] += 1
+                cand["idleSince"] = stamp
+                try:
+                    complaint = load_complaint(queued["complaintId"], table)
+                    updated, _, _ = assign_to_officer(table, complaint, cand["officer"], SYSTEM_DISPATCHER,
+                                                      note="Auto-assigned to the next free officer in the department", auto=True)
+                except RequestError:
+                    break  # the complaint changed meanwhile; the officer stays free for the next queued item
+                active[sub] = active.get(sub, 0) + 1
+                assigned += 1
+                log("AUTO ASSIGN", complaintId=queued["complaintId"], departmentId=dept_id)
+                notify_complaint_assigned(updated)
+                break
+        reference.invalidate()
+        return assigned
+    except Exception as error:  # noqa: BLE001 - dispatch must never break the caller
+        log("AUTO DISPATCH ERROR", level="ERROR", departmentId=dept_id, errorType=type(error).__name__)
+        return 0
+
+
+def dispatch_all_departments(table=None):
+    """One scan and at most one directory lookup for all departments (used by the scheduled sweep)."""
+    ref = load_reference()
+    table = table or get_table()
+    open_items = _open_complaints(table)
+    if not any(not i.get("assignedOfficerSub") for i in open_items):
+        return {}
+    directory = None
+    result = {}
+    for dept in ref["departments"]:
+        if not dept.get("active", True):
+            continue
+        if directory is None and _department_profiles(get_config_table(), dept["id"]):
+            directory = {o["sub"]: o for o in _officer_directory() if o.get("sub")}
+        if directory is not None:
+            result[dept["id"]] = dispatch_department(dept["id"], table, open_items=_open_complaints(table) if result else open_items,
+                                                     directory=directory)
+    return result
+
+
+def department_overview(event, user):
+    """Admin: per-department queue, active work and officer availability."""
+    require_admin(user)
+    ref = load_reference()
+    enabled, limit = dispatch_settings(ref)
+    table = get_table()
+    now = utcnow()
+    settings = ref["settings"]
+    directory = {o["sub"]: o for o in _officer_directory() if o.get("sub")}
+    depts = {d["id"]: {"id": d["id"], "name": d["name"], "active": d.get("active", True), "queued": 0, "assigned": 0,
+                       "inProgress": 0, "overdue": 0, "officers": []} for d in ref["departments"]}
+    active = {}
+    for item in _open_complaints(table):
+        dept = depts.get(complaint_department_id(ref, item))
+        status = lc.effective_status(item)
+        if item.get("assignedOfficerSub"):
+            active[item["assignedOfficerSub"]] = active.get(item["assignedOfficerSub"], 0) + 1
+        if not dept:
+            continue
+        if status in (lc.PENDING,) or (status == lc.REOPENED and not item.get("assignedOfficerSub")):
+            dept["queued"] += 1
+        elif status == lc.IN_PROGRESS:
+            dept["inProgress"] += 1
+        else:
+            dept["assigned"] += 1
+        if lc.sla_state(item, now, int(settings.get("warningHours", SLA_WARNING_HOURS))).get("state") == "breached":
+            dept["overdue"] += 1
+    for sub, officer in directory.items():
+        profile = officer_profile(ref, sub)
+        dept = depts.get(profile["departmentId"])
+        if not dept:
+            continue
+        busy = active.get(sub, 0)
+        cap = min(limit, int(profile.get("maxActive", limit) or limit))
+        dept["officers"].append({"sub": sub, "name": officer.get("name") or officer.get("email"), "email": officer.get("email", ""),
+                                 "available": profile["available"] and officer.get("enabled", True), "activeJobs": busy,
+                                 "status": "unavailable" if not (profile["available"] and officer.get("enabled", True))
+                                 else ("busy" if busy >= cap else "free")})
+    unplaced = [{"sub": s, "name": o.get("name") or o.get("email"), "email": o.get("email", "")}
+                for s, o in directory.items() if not officer_profile(ref, s)["departmentId"]]
+    return response(200, {"autoAssign": enabled, "maxActivePerOfficer": limit,
+                          "departments": sorted(depts.values(), key=lambda d: d["name"].lower()),
+                          "officersWithoutDepartment": unplaced})
+
+
+def run_dispatch(event, user):
+    """Admin: trigger the dispatcher now (normally automatic)."""
+    require_admin(user)
+    body = parse_body(event, required=False)
+    dept_id = body.get("departmentId")
+    if dept_id:
+        if not reference.department_by_id(load_reference(), dept_id):
+            raise RequestError(400, "Unknown department")
+        result = {dept_id: dispatch_department(dept_id)}
+    else:
+        result = dispatch_all_departments()
+    audit(user, "dispatch_run", dept_id or "all", {"assigned": sum(result.values())})
+    return response(200, {"assigned": sum(result.values()), "byDepartment": result})
 
 
 # --------------------------------------------------
@@ -1505,14 +1765,17 @@ def update_officer_workflow(event, user, complaint_id, action):
         reason = optional_text(body, "reason", MAX_NOTE) or note
         if not reason or len(reason) < 10:
             raise RequestError(400, "A reason of at least 10 characters is required to decline an assignment")
+        skip = sorted(set(complaint.get("declinedBy") or []) | {user["sub"]})
         updated = apply_transition(
             table, complaint,
-            {"status": lc.PENDING, "assignedOfficerSub": "", "assignedOfficerName": "", "declinedAt": now},
+            {"status": lc.PENDING, "assignedOfficerSub": "", "assignedOfficerName": "", "declinedAt": now, "declinedBy": skip},
             history_entry("assignment_declined", user, current, lc.PENDING, note=reason, previousOfficerName=complaint.get("assignedOfficerName")),
             remove_fields=("acceptedAt",),
         )
         notify_assignment_response(updated, accepted=False, reason=reason)
-        return response(200, {"message": "Assignment declined; returned to the administrator", "complaint": serialize_complaint(updated, user)})
+        dispatch_department(complaint_department_id(load_reference(), updated), table)
+        return response(200, {"message": "Assignment declined; returned to the department queue for the next free officer",
+                              "complaint": serialize_complaint(updated, user)})
 
     if action == "start":
         fields = {"status": lc.IN_PROGRESS, "workStartedAt": now}
@@ -1565,6 +1828,7 @@ def update_officer_workflow(event, user, complaint_id, action):
         fields["resolutionNote"] = note
     updated = apply_transition(table, complaint, fields, history_entry("resolved", user, current, lc.RESOLVED, note=note))
     notify_complaint_resolved(updated)
+    dispatch_department(complaint_department_id(load_reference(), updated), table)  # this officer may now take the next job
     return response(200, {"message": "Complaint resolved successfully", "complaint": serialize_complaint(updated, user)})
 
 
@@ -1785,6 +2049,8 @@ def process_sla_checks(now=None):
         if not last_key:
             break
 
+    # Catch-up dispatch: hands out anything still queued (e.g. an officer returned from leave).
+    summary["autoAssigned"] = sum(dispatch_all_departments(table).values())
     log("SLA CHECK SUMMARY", **summary)
     return summary
 
@@ -1992,7 +2258,7 @@ def put_settings(event, user):
     require_admin(user)
     body = parse_body(event)
     settings = dict(load_reference()["settings"])
-    rules = {"slaHours": (1, 720), "warningHours": (1, 168), "maxComplaintsPerHour": (1, 100)}
+    rules = {"slaHours": (1, 720), "warningHours": (1, 168), "maxComplaintsPerHour": (1, 100), "maxActivePerOfficer": (1, 20)}
     for key, (low, high) in rules.items():
         if key in body:
             value = body[key]
@@ -2003,6 +2269,10 @@ def put_settings(event, user):
         if not isinstance(body["discloseOfficerName"], bool):
             raise RequestError(400, "discloseOfficerName must be true or false")
         settings["discloseOfficerName"] = body["discloseOfficerName"]
+    if "autoAssign" in body:
+        if not isinstance(body["autoAssign"], bool):
+            raise RequestError(400, "autoAssign must be true or false")
+        settings["autoAssign"] = body["autoAssign"]
     if settings["warningHours"] >= settings["slaHours"]:
         raise RequestError(400, "warningHours must be less than slaHours")
     reference.put_item(get_config_table(), "SETTINGS", "global", {**settings, "updatedAt": utcnow().isoformat()})
@@ -2141,6 +2411,7 @@ ROUTES = [
     (r"/admin/boundaries/import", {"POST": import_boundaries}),
     (r"/admin/settings", {"PUT": put_settings}),
     (r"/admin/audit", {"GET": get_audit_log}),
+    (r"/admin/dispatch", {"GET": department_overview, "POST": run_dispatch}),
 ]
 COMPILED_ROUTES = [(re.compile(pattern), handlers) for pattern, handlers in ROUTES]
 MAX_BODY_BYTES = 1024 * 1024

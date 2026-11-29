@@ -528,6 +528,18 @@ Resources:
             RestApiId: !Ref CivicTrackApi
             Path: /admin/audit
             Method: GET
+        GetDispatchOverview:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CivicTrackApi
+            Path: /admin/dispatch
+            Method: GET
+        RunDispatch:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CivicTrackApi
+            Path: /admin/dispatch
+            Method: POST
 
   SlaScheduleRule:
     Type: AWS::Events::Rule
