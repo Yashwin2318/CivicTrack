@@ -24,7 +24,9 @@ function journeySteps(complaint) {
   const doneUpto = DONE_UPTO[status] ?? 0;
   const final = status === "RESOLVED" || status === "CLOSED";
   return STEPS.map((step, i) => {
-    const at = latestAt(history, step.actions);
+    // Use the complaint's own timestamps where they exist so the journey matches the details below it.
+    const own = { submitted: complaint.createdDate, resolved: complaint.resolvedDate }[step.key];
+    const at = own || latestAt(history, step.actions);
     let state = i <= doneUpto ? "done" : i === doneUpto + 1 && !final ? "current" : "todo";
     let title = step.title;
     let note = state === "done" ? (at ? formatDateTime(at) : "Done") : state === "current" ? "Happening now" : "Pending";
