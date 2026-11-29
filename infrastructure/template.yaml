@@ -108,10 +108,25 @@ Resources:
     Properties:
       Name: CivicTrack-API
       StageName: dev
+      # NOTE: SAM only publishes a new API deployment when this definition's text changes, not when
+      # a parameter such as AllowedOrigin changes. After changing AllowedOrigin, also edit something
+      # here (or run `aws apigateway create-deployment`) so the stage picks up the new CORS origin.
       Cors:
         AllowMethods: "'GET,POST,PUT,PATCH,OPTIONS'"
         AllowHeaders: "'Content-Type,Authorization'"
         AllowOrigin: !Sub "'${AllowedOrigin}'"
+        MaxAge: "'600'"
+      # Authorizer and throttling errors come from API Gateway itself; give them the CORS header too so
+      # the browser can read the 401 (expired session) instead of reporting a network error.
+      GatewayResponses:
+        DEFAULT_4XX:
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: !Sub "'${AllowedOrigin}'"
+        DEFAULT_5XX:
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: !Sub "'${AllowedOrigin}'"
       MethodSettings:
         - ResourcePath: "/*"
           HttpMethod: "*"

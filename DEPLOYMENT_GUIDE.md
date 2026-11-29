@@ -47,7 +47,7 @@ cd frontend && npm ci && npm run lint && npm test && npm run build
 **Artifact bucket note:** the SAM-managed bucket (`aws-sam-cli-managed-default` stack) no longer exists, so future deploys must use the existing bucket instead of `resolve_s3`:
 
 ```bash
-cd infrastructure && sam build && sam deploy --no-resolve-s3 --s3-bucket civictrack-sam-artifacts-<account-id>-ap-south-1 --s3-prefix civictrack-dev --parameter-overrides AllowedOrigin='*' SesSenderEmail=<verified-sender> AdminNotificationEmail=<admin-mailbox> EnableFrontendHosting=false
+cd infrastructure && sam build && sam deploy --no-resolve-s3 --s3-bucket civictrack-sam-artifacts-<account-id>-ap-south-1 --s3-prefix civictrack-dev --parameter-overrides AllowedOrigin='<FrontendUrl, or * before hosting exists>' SesSenderEmail=<verified-sender> AdminNotificationEmail=<admin-mailbox> EnableFrontendHosting=false
 ```
 
 `SesSenderEmail` and `AdminNotificationEmail` no longer have defaults (no personal address in the repository), so pass the current values on every deploy. Set `EnableFrontendHosting=true` to add the hosting resources in §5.
@@ -70,7 +70,7 @@ Rollback point: the backup above plus `backend/_archive/app_deployed_2026-11-02.
 | Publish | `frontend/dist` built from `.env.production` (no demo auth), synced to the bucket (assets cached 1 year, `index.html` no-cache), CloudFront invalidation `/*` |
 | Checks | `https://dhy7pyhdaqf3m.cloudfront.net` 200; unknown paths fall back to the app (200); HTTP redirects to HTTPS (301); direct S3 object access 403; real Cognito sign-in page renders; API `/health` 200 from the site's origin; no console errors |
 
-Still open: `AllowedOrigin` remains `*` so local development against the live API keeps working; restrict it to the CloudFront URL when that is no longer needed.
+Resolved later the same day: `AllowedOrigin` is now the CloudFront URL (see "CORS restricted" below).
 
 ## Deployment record — 2026-11-29 (department auto-dispatch)
 
@@ -100,6 +100,17 @@ To activate auto-assignment: Admin → Officers → edit each officer → set De
 | Checks | `/health` 200; `/officer/shift`, `/officer/leave`, `/admin/dispatch`, `/complaints` 401 without a token |
 
 Behaviour change: with the default setting `requireShift: true`, no officer is auto-assigned until they press **Start shift** on the officer Dashboard. Shifts end automatically after `shiftHours` (default 12). Officers on leave (their own dates, or set by an admin on the Officers page) receive nothing and their not-started complaints return to the department queue. Untick the shift rule in Admin → Settings to fall back to the previous behaviour.
+
+## Deployment record — 2026-11-29 (CORS restricted to the website)
+
+| Step | Result |
+|---|---|
+| Deploy 1: `AllowedOrigin=https://dhy7pyhdaqf3m.cloudfront.net` | `UPDATE_COMPLETE`; Lambda `ALLOWED_ORIGIN` and evidence-bucket CORS updated in place. The execution role showed as modified only because it references the bucket ARN, which did not change. API Gateway still answered preflights with `*`: SAM does not publish a new API deployment for a parameter change. |
+| Deploy 2: template adds `Cors.MaxAge` (600 s) and `GatewayResponses` DEFAULT_4XX/5XX with the same origin | `UPDATE_COMPLETE`; new API deployment; only the RestApi and stage changed |
+| Checks | preflight, `/health`, and a 401 without a token all return `Access-Control-Allow-Origin: https://dhy7pyhdaqf3m.cloudfront.net`; in a browser, a call from the live site succeeds (401 now readable) and the same call from `http://localhost:5174` is blocked |
+
+From now on deploy with `AllowedOrigin='https://dhy7pyhdaqf3m.cloudfront.net'` (not `*`). If the origin ever changes again, also change something in the `CivicTrackApi` definition (or run `aws apigateway create-deployment --rest-api-id 4s044dr8u8 --stage-name dev`) so API Gateway picks it up. This is a browser rule only; every route except `/health` still requires a Cognito token.
+
 
 ## 2a. Deployment readiness review (2026-11-10)
 
