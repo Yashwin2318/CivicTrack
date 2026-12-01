@@ -62,7 +62,9 @@ h1, h2, h3, .ct-stat-value, .ct-brand strong, .ct-donut-text { font-family: var(
 .ct-chip.active { background: var(--ct-text); border-color: var(--ct-text); }
 
 /* ---------- panels, stats, hero ---------- */
-.ct-panel { border: 2px solid var(--ct-border); border-radius: var(--ct-radius); padding: 26px; animation: ct-rise .5s ease both; }
+/* "backwards", not "both": a transform animation that stays in effect turns the panel into the containing block
+   for position:fixed children, which trapped and clipped every modal opened inside a panel. */
+.ct-panel { border: 2px solid var(--ct-border); border-radius: var(--ct-radius); padding: 26px; animation: ct-rise .5s ease backwards; }
 .ct-panel-head h3 { font-family: var(--ct-head); font-size: 21px; }
 .ct-stat { border: 2px solid var(--ct-border); border-radius: 20px; padding: 20px; box-shadow: var(--ct-pop); transition: transform .2s, box-shadow .2s; }
 .ct-stat-clickable:hover { border-color: var(--ct-border); transform: translate(-2px, -2px); box-shadow: 7px 7px 0 var(--ct-border); }
